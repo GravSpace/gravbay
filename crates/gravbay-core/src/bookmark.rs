@@ -1,0 +1,229 @@
+//! Bookmark and connection profile models (never store plaintext secrets).
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// Supported remote transfer protocols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProtocolKind {
+    /// SSH File Transfer Protocol.
+    Sftp,
+    /// Plain FTP.
+    Ftp,
+    /// FTP over TLS.
+    Ftps,
+    /// WebDAV over HTTP/HTTPS.
+    WebDav,
+    /// Amazon S3 or S3-compatible storage (`aws-sdk-s3`).
+    S3,
+}
+
+impl ProtocolKind {
+    /// Default TCP port for the protocol.
+    #[must_use]
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Sftp => 22,
+            Self::Ftp | Self::Ftps => 21,
+            Self::WebDav | Self::S3 => 443,
+        }
+    }
+
+    /// Short uppercase label for badges and UI tables.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Sftp => "SFTP",
+            Self::Ftp => "FTP",
+            Self::Ftps => "FTPS",
+            Self::WebDav => "WebDAV",
+            Self::S3 => "S3",
+        }
+    }
+}
+
+/// Authentication mechanism referenced by a bookmark.
+///
+/// Secrets (passwords, key passphrases, S3 secret keys) live exclusively
+/// in the OS keychain and are referenced by `bookmark.id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AuthMethod {
+    /// Username and password fetched from the OS keychain.
+    Password,
+    /// Private SSH key file (optional passphrase in OS keychain).
+    SshKey {
+        /// Path to the local private key file.
+        key_path: PathBuf,
+    },
+    /// OS SSH agent (OpenSSH agent / macOS Keychain agent / Pageant).
+    SshAgent,
+    /// S3 access key ID (secret key in OS keychain).
+    S3AccessKey {
+        /// Public access key identifier.
+        access_key_id: String,
+    },
+}
+
+/// Saved server or cloud storage connection bookmark.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bookmark {
+    /// Stable identifier used as the OS keychain lookup key.
+    pub id: String,
+    /// Human-readable label shown in the sidebar.
+    pub name: String,
+    /// Optional group label for sidebar organization.
+    pub group: Option<String>,
+    /// Target protocol.
+    pub protocol: ProtocolKind,
+    /// Hostname, IP, or S3 endpoint host.
+    pub host: String,
+    /// TCP port.
+    pub port: u16,
+    /// Remote username (unused for anonymous or some S3 configs).
+    pub username: String,
+    /// Optional initial remote directory or bucket prefix.
+    pub initial_path: Option<String>,
+    /// Authentication strategy.
+    pub auth: AuthMethod,
+    /// Optional S3 bucket name.
+    #[serde(default)]
+    pub bucket: Option<String>,
+    /// Optional S3 region (e.g. `"us-east-1"`, `"auto"` for R2).
+    #[serde(default)]
+    pub region: Option<String>,
+    /// Optional custom S3 endpoint URL (MinIO, R2, Wasabi, B2).
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// Use S3 path-style addressing (needed by MinIO and some S3 clones).
+    #[serde(default)]
+    pub force_path_style: bool,
+    /// Explicit TLS toggle (`None` uses protocol default: HTTPS/TLS on for FTPS/WebDAV/S3).
+    #[serde(default)]
+    pub use_tls: Option<bool>,
+    /// Use implicit FTPS from byte 0 (also enabled automatically on port 990).
+    #[serde(default)]
+    pub implicit_tls: bool,
+}
+
+impl Bookmark {
+    /// Build a new bookmark using the protocol's default port.
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        protocol: ProtocolKind,
+        host: impl Into<String>,
+        username: impl Into<String>,
+        auth: AuthMethod,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            group: None,
+            protocol,
+            host: host.into(),
+            port: protocol.default_port(),
+            username: username.into(),
+            initial_path: None,
+            auth,
+            bucket: None,
+            region: None,
+            endpoint: None,
+            force_path_style: false,
+            use_tls: None,
+            implicit_tls: false,
+        }
+    }
+
+    /// Whether TLS should be enabled for this bookmark based on explicit flag or default.
+    #[must_use]
+    pub const fn tls_enabled(&self) -> bool {
+        match self.use_tls {
+            Some(v) => v,
+            None => matches!(
+                self.protocol,
+                ProtocolKind::Sftp | ProtocolKind::Ftps | ProtocolKind::WebDav | ProtocolKind::S3
+            ),
+        }
+    }
+
+    /// Stable keychain account identifier for this bookmark.
+    #[must_use]
+    pub fn keychain_key(&self) -> String {
+        format!(
+            "{}:{}",
+            self.protocol.display_name().to_lowercase(),
+            self.id
+        )
+    }
+}
+
+/// Named sidebar folder for grouping bookmarks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookmarkGroup {
+    /// Display name.
+    pub name: String,
+    /// Whether the group starts collapsed in the sidebar.
+    pub collapsed: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AuthMethod, Bookmark, ProtocolKind};
+
+    #[test]
+    fn deserializes_legacy_bookmark_without_m4_fields() {
+        let legacy = r#"
+id = "prod"
+name = "Production"
+protocol = "sftp"
+host = "prod.example"
+port = 22
+username = "deploy"
+
+[auth]
+type = "password"
+"#;
+        let bm: Bookmark = toml::from_str(legacy).expect("legacy bookmark parses");
+        assert_eq!(bm.protocol, ProtocolKind::Sftp);
+        assert_eq!(bm.auth, AuthMethod::Password);
+        assert!(bm.bucket.is_none());
+        assert!(!bm.force_path_style);
+        assert!(bm.tls_enabled());
+        assert!(!bm.implicit_tls);
+    }
+
+    #[test]
+    fn webdav_and_ftp_tls_defaults() {
+        let dav = Bookmark::new(
+            "d1",
+            "Nextcloud",
+            ProtocolKind::WebDav,
+            "cloud.local",
+            "u",
+            AuthMethod::Password,
+        );
+        assert!(dav.tls_enabled());
+        let ftp = Bookmark::new(
+            "f1",
+            "Archive",
+            ProtocolKind::Ftp,
+            "ftp.local",
+            "u",
+            AuthMethod::Password,
+        );
+        assert!(!ftp.tls_enabled());
+        let ftps = Bookmark::new(
+            "f2",
+            "Secure",
+            ProtocolKind::Ftps,
+            "ftp.local",
+            "u",
+            AuthMethod::Password,
+        );
+        assert!(ftps.tls_enabled());
+    }
+}

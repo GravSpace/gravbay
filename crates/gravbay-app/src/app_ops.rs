@@ -1,0 +1,355 @@
+//! Async action dispatch helpers connecting `GravbayApp` to `TokioRuntime`.
+
+use std::sync::Arc;
+
+use gpui_kit::{AppContext, Context, Entity, Window};
+use gravbay_core::{Bookmark, CoreError, CredentialStore, RemoteEntry, RemotePath, SecretString};
+
+use crate::app::GravbayApp;
+use crate::keyring_store::KeyringStore;
+use crate::ops;
+use crate::state::modal::TestConnState;
+use crate::state::{HostKeyPrompt, Toast};
+
+pub(crate) fn spawn_connect(
+    app: &mut GravbayApp,
+    bookmark: Bookmark,
+    cx: &mut Context<GravbayApp>,
+) {
+    let rt = app.runtime.handle().clone();
+    let host_keys = Arc::clone(&app.host_keys);
+    let tab_id = app.tabs.active_id();
+    if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+        tab.browser.loading = true;
+        tab.status_text = format!("Connecting to {}…", bookmark.host);
+    }
+    cx.notify();
+
+    let bm_for_err = bookmark.clone();
+    cx.spawn(async move |this, cx| {
+        let result = rt
+            .spawn(ops::connect_and_list(bookmark, host_keys))
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: err.to_string(),
+            })
+            .and_then(|r| r);
+
+        let _ = this.update(cx, |app, cx| match result {
+            Ok(session) => {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.status_text = format!("Connected: {}", session.bookmark.name);
+                    tab.bookmark = Some(session.bookmark);
+                    tab.fs = Some(session.fs);
+                    tab.tree.clear();
+                    tab.browser.set_folder(session.home, session.entries, true);
+                }
+                if app.tabs.active_id() == tab_id {
+                    app.sync_queue_session();
+                }
+                app.show_toast(Toast::success("Connected to remote host"));
+                cx.notify();
+            }
+            Err(CoreError::UnknownHostKey {
+                host,
+                port,
+                fingerprint,
+            }) => {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.browser.loading = false;
+                    tab.status_text = "Awaiting host key trust".to_string();
+                }
+                app.modal = Some(crate::state::ActiveModal::HostKeyConfirm(HostKeyPrompt {
+                    bookmark: bm_for_err,
+                    host,
+                    port,
+                    expected: None,
+                    actual: fingerprint,
+                }));
+                cx.notify();
+            }
+            Err(CoreError::HostKeyMismatch {
+                host,
+                port,
+                expected,
+                actual,
+            }) => {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.browser.loading = false;
+                    tab.status_text = "Host key mismatch — blocked".to_string();
+                }
+                app.modal = Some(crate::state::ActiveModal::HostKeyConfirm(HostKeyPrompt {
+                    bookmark: bm_for_err,
+                    host,
+                    port,
+                    expected: Some(expected),
+                    actual,
+                }));
+                cx.notify();
+            }
+            Err(err) => {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.browser.loading = false;
+                    tab.status_text = "Connection failed".to_string();
+                }
+                app.show_toast(Toast::error(err.to_string()));
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+pub(crate) fn spawn_test_connection(
+    app: &mut GravbayApp,
+    bookmark: Bookmark,
+    transient_secret: Option<SecretString>,
+    cx: &mut Context<GravbayApp>,
+) {
+    if let Some(secret) = transient_secret {
+        if let Err(err) = KeyringStore.set_secret(&bookmark.keychain_key(), &secret) {
+            app.show_toast(Toast::error(err.to_string()));
+            cx.notify();
+            return;
+        }
+    }
+    let rt = app.runtime.handle().clone();
+    let host_keys = Arc::clone(&app.host_keys);
+    let tab_id = app.tabs.active_id();
+    app.tabs.active_mut().status_text = format!("Testing {}…", bookmark.host);
+    cx.notify();
+
+    cx.spawn(async move |this, cx| {
+        let result = rt
+            .spawn(ops::test_connection(bookmark, host_keys))
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: err.to_string(),
+            })
+            .and_then(|r| r);
+
+        let _ = this.update(cx, |app, cx| match result {
+            Ok(count) => {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.status_text = "Connection test passed".to_string();
+                }
+                if let Some(crate::state::ActiveModal::BookmarkForm(d)) = app.modal.as_mut() {
+                    d.test_state = TestConnState::Ok(count);
+                }
+                app.show_toast(Toast::success(format!("Connection OK ({count} entries)")));
+                cx.notify();
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.status_text = "Connection test failed".to_string();
+                }
+                if let Some(crate::state::ActiveModal::BookmarkForm(d)) = app.modal.as_mut() {
+                    d.test_state = TestConnState::Failed(msg.clone());
+                }
+                app.show_toast(Toast::error(msg));
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+pub(crate) fn spawn_list_dir(
+    app: &mut GravbayApp,
+    path: RemotePath,
+    push_history: bool,
+    cx: &mut Context<GravbayApp>,
+) {
+    let tab_id = app.tabs.active_id();
+    let Some(fs) = app.tabs.active().fs.clone() else {
+        return;
+    };
+    let rt = app.runtime.handle().clone();
+    {
+        let tab = app.tabs.active_mut();
+        tab.browser.loading = true;
+        if !push_history {
+            tab.tree.clear();
+        }
+    }
+    cx.notify();
+
+    cx.spawn(async move |this, cx| {
+        let path_for_req = path.clone();
+        let res = rt
+            .spawn(ops::list_dir(fs, path_for_req))
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: err.to_string(),
+            })
+            .and_then(|r| r);
+        apply_listing(&this, cx, tab_id, path, push_history, res).await;
+    })
+    .detach();
+}
+
+/// Lazily expand/collapse a directory node inside the Folder Tree view.
+pub(crate) fn spawn_tree_toggle(
+    app: &mut GravbayApp,
+    path: RemotePath,
+    cx: &mut Context<GravbayApp>,
+) {
+    let tab_id = app.tabs.active_id();
+    let Some(fs) = app.tabs.active().fs.clone() else {
+        return;
+    };
+    let need_fetch = app.tabs.active_mut().tree.toggle_expand(&path);
+    if !need_fetch {
+        cx.notify();
+        return;
+    }
+    let tree_epoch = app.tabs.active().tree.epoch();
+    app.tabs.active_mut().tree.mark_loading(&path);
+    cx.notify();
+
+    let rt = app.runtime.handle().clone();
+    cx.spawn(async move |this, cx| {
+        let path_req = path.clone();
+        let res = rt
+            .spawn(ops::list_dir(fs, path_req))
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: err.to_string(),
+            })
+            .and_then(|r| r);
+        let _ = this.update(cx, |app, cx| {
+            if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                match res {
+                    Ok(entries) => {
+                        tab.tree.set_children_if_epoch(tree_epoch, path, entries);
+                    }
+                    Err(err) => {
+                        tab.tree.clear_loading(&path);
+                        app.show_toast(Toast::error(err.to_string()));
+                    }
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+pub(crate) fn spawn_fs_mutation<F>(
+    app: &mut GravbayApp,
+    label: &'static str,
+    fut: F,
+    cx: &mut Context<GravbayApp>,
+) where
+    F: std::future::Future<Output = Result<Vec<RemoteEntry>, CoreError>> + Send + 'static,
+{
+    spawn_fs_mutation_hl(app, label, None, fut, cx);
+}
+
+pub(crate) fn spawn_fs_mutation_hl<F>(
+    app: &mut GravbayApp,
+    label: &'static str,
+    highlight: Option<RemotePath>,
+    fut: F,
+    cx: &mut Context<GravbayApp>,
+) where
+    F: std::future::Future<Output = Result<Vec<RemoteEntry>, CoreError>> + Send + 'static,
+{
+    let tab_id = app.tabs.active_id();
+    let parent = app.tabs.active().browser.current_path.clone();
+    let rt = app.runtime.handle().clone();
+    {
+        let tab = app.tabs.active_mut();
+        tab.browser.loading = true;
+        tab.tree.clear();
+    }
+    cx.notify();
+
+    cx.spawn(async move |this, cx| {
+        let res = rt
+            .spawn(fut)
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: err.to_string(),
+            })
+            .and_then(|r| r);
+        let ok = res.is_ok();
+        apply_listing(&this, cx, tab_id, parent, false, res).await;
+        if ok {
+            let _ = this.update(cx, |app, cx| {
+                if let (Some(path), Some(tab)) = (highlight, app.tabs.by_id_mut(tab_id)) {
+                    tab.browser.mark_highlight(path);
+                }
+                app.show_toast(Toast::success(label));
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+async fn apply_listing(
+    this: &gpui_kit::WeakEntity<GravbayApp>,
+    cx: &mut gpui_kit::AsyncApp,
+    tab_id: u64,
+    path: RemotePath,
+    push_history: bool,
+    res: Result<Vec<RemoteEntry>, CoreError>,
+) {
+    let _ = this.update(cx, |app, cx| match res {
+        Ok(entries) => {
+            if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                tab.browser.set_folder(path, entries, push_history);
+            }
+            cx.notify();
+        }
+        Err(err) => {
+            if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                tab.browser.loading = false;
+            }
+            app.show_toast(Toast::error(err.to_string()));
+            cx.notify();
+        }
+    });
+}
+
+pub(crate) fn save_host_key(app: &mut GravbayApp, host: String, port: u16, fingerprint: String) {
+    let rt = app.runtime.handle().clone();
+    let host_keys = Arc::clone(&app.host_keys);
+    rt.spawn(async move {
+        let mut guard = host_keys.lock().await;
+        guard.trust(&host, port, fingerprint);
+        if let Ok(path) = gravbay_core::HostKeyStore::default_path() {
+            let _ = guard.save_to(&path);
+        }
+    });
+}
+
+pub(crate) fn create_input(
+    window: &mut Window,
+    cx: &mut Context<GravbayApp>,
+    placeholder: &'static str,
+    initial: &str,
+) -> Entity<gpui_kit::component::input::InputState> {
+    let value = initial.to_string();
+    cx.new(|cx| {
+        let mut state =
+            gpui_kit::component::input::InputState::new(window, cx).placeholder(placeholder);
+        if !value.is_empty() {
+            state.set_value(value, window, cx);
+        }
+        state
+    })
+}
+
+pub(crate) fn create_focused_input(
+    window: &mut Window,
+    cx: &mut Context<GravbayApp>,
+    placeholder: &'static str,
+    initial: &str,
+) -> Entity<gpui_kit::component::input::InputState> {
+    let entity = create_input(window, cx, placeholder, initial);
+    entity.update(cx, |s, cx| s.focus(window, cx));
+    entity
+}

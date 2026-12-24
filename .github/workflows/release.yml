@@ -1,0 +1,93 @@
+name: Release (Beta)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Package macOS .dmg
+        run: |
+          chmod +x scripts/package-macos.sh
+          ./scripts/package-macos.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gravbay-macos-dmg
+          path: dist/*.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
+            libdbus-1-dev libsecret-1-dev pkg-config fuse
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Package Linux AppImage
+        run: |
+          chmod +x scripts/package-linux.sh
+          ./scripts/package-linux.sh "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gravbay-linux
+          path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Windows release binary
+        run: cargo build --release -p gravbay-app
+      - name: Package Windows zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/gravbay-win | Out-Null
+          Copy-Item target/release/gravbay.exe dist/gravbay-win/gravbay.exe
+          Copy-Item assets/icons/gravbay.ico dist/gravbay-win/gravbay.ico
+          Copy-Item LICENSE dist/gravbay-win/LICENSE
+          Copy-Item NOTICE dist/gravbay-win/NOTICE
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          Compress-Archive -Path dist/gravbay-win/* -DestinationPath "dist/gravbay-$ver-windows-x86_64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gravbay-windows-zip
+          path: dist/*.zip
+
+  publish-release:
+    needs: [build-macos, build-linux, build-windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

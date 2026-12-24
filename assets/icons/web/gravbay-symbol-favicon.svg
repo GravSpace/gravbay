@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><g transform="translate(-26.24 -28.65) scale(1.205)">
+  
+  <!-- Slightly bolder cradle and larger drop for crisp 16–24 px rendering -->
+  <path fill="#2F6BFF" d="
+    M 32 136
+    A 21 21 0 0 1 74 136
+    A 54 54 0 0 0 182 136
+    A 21 21 0 0 1 224 136
+    A 96 96 0 0 1 32 136
+    Z
+  "/>
+  <rect fill="#FFB020" x="112" y="28" width="32" height="56" rx="16"/>
+  <circle fill="#FFB020" cx="128" cy="132" r="28"/>
+</g></svg>

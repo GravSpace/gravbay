@@ -1,0 +1,9 @@
+/target
+Cargo.lock.bak
+*.log
+.DS_Store
+Thumbs.db
+assets/logo/renders/
+assets/logo/*.html
+/dist
+/.codegraph/

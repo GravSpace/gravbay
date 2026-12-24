@@ -1,0 +1,37 @@
+//! Modular GPUI UI components wrapped for Gravbay.
+
+use gpui_kit::{App, Window};
+
+/// Zero-argument UI event callback passed from root view to child components.
+pub type UiCallback = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// Single-argument UI event callback passed from root view to child components.
+pub type ArgCallback<T> = Box<dyn Fn(T, &mut Window, &mut App)>;
+
+pub mod bookmark_modal;
+pub mod chmod_modal;
+pub mod chrome_ui;
+pub mod conflict_modal;
+pub mod copy_to_modal;
+pub mod file_list;
+pub mod file_list_helpers;
+pub mod folder_picker;
+pub mod folder_tree;
+pub mod home_dashboard;
+pub mod home_dashboard_cards;
+pub mod info_modal;
+pub mod modal_ui;
+pub mod modals;
+pub mod nav_bar;
+pub mod preview_body;
+pub mod preview_panel;
+pub mod settings_modal;
+pub mod settings_security;
+pub mod sidebar;
+pub mod sidebar_helpers;
+pub mod status_bar;
+pub mod tab_bar;
+pub mod toast;
+pub mod toolbar;
+pub mod transfer_panel;
+pub mod update_modal;

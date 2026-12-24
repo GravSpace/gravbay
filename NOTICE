@@ -1,0 +1,6 @@
+gravbay
+Copyright 2026 Gravbay Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+It uses third-party open-source crates including GPUI, GPUI Kit, russh,
+russh-sftp, tokio, and keyring, each under its respective license.

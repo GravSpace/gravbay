@@ -1,0 +1,305 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="840" viewBox="0 0 1600 840"><defs><filter id="grey"><feColorMatrix type="saturate" values="0"/></filter></defs><rect width="1600" height="840" fill="#f7f7f4"/><text x="60" y="78" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="40" font-weight="700" fill="#161616">Logo concepts</text><text x="60" y="116" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="20" fill="#6b6b6b">Concepts for review — pick a direction (or tell me what you like in each).</text><rect x="60" y="150" width="474.667" height="630" rx="18" fill="#fff" stroke="#161616" stroke-width="2"/><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept A" viewBox="0 0 256 256" x="90" y="190" width="414.667" height="300" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept A</title>
+  <!-- Thick rounded U-bay (outer R=86, inner R=52, wall=34, cap r=17) -->
+  <path fill="#000000" d="
+    M 42 104
+    A 17 17 0 0 1 76 104
+    L 76 138
+    A 52 52 0 0 0 180 138
+    L 180 104
+    A 17 17 0 0 1 214 104
+    L 214 138
+    A 86 86 0 0 1 42 138
+    Z
+  "/>
+  <!-- True circle (cx=128, cy=72, r=24) split cleanly by a 10 px horizontal trajectory gap (y=67..77) -->
+  <!-- Chord half-width at dy=5: sqrt(24^2 - 5^2) = sqrt(551) = 23.47 -->
+  <path fill="#000000" d="
+    M 104.53 67
+    A 24 24 0 0 1 151.47 67
+    Z
+  "/>
+  <path fill="#000000" d="
+    M 151.47 77
+    A 24 24 0 0 1 104.53 77
+    Z
+  "/>
+</svg>
+</g><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept A" viewBox="0 0 256 256" x="90" y="516" width="64" height="64" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept A</title>
+  <!-- Thick rounded U-bay (outer R=86, inner R=52, wall=34, cap r=17) -->
+  <path fill="#000000" d="
+    M 42 104
+    A 17 17 0 0 1 76 104
+    L 76 138
+    A 52 52 0 0 0 180 138
+    L 180 104
+    A 17 17 0 0 1 214 104
+    L 214 138
+    A 86 86 0 0 1 42 138
+    Z
+  "/>
+  <!-- True circle (cx=128, cy=72, r=24) split cleanly by a 10 px horizontal trajectory gap (y=67..77) -->
+  <!-- Chord half-width at dy=5: sqrt(24^2 - 5^2) = sqrt(551) = 23.47 -->
+  <path fill="#000000" d="
+    M 104.53 67
+    A 24 24 0 0 1 151.47 67
+    Z
+  "/>
+  <path fill="#000000" d="
+    M 151.47 77
+    A 24 24 0 0 1 104.53 77
+    Z
+  "/>
+</svg>
+</g><text x="122" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">64px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept A" viewBox="0 0 256 256" x="180" y="548" width="32" height="32" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept A</title>
+  <!-- Thick rounded U-bay (outer R=86, inner R=52, wall=34, cap r=17) -->
+  <path fill="#000000" d="
+    M 42 104
+    A 17 17 0 0 1 76 104
+    L 76 138
+    A 52 52 0 0 0 180 138
+    L 180 104
+    A 17 17 0 0 1 214 104
+    L 214 138
+    A 86 86 0 0 1 42 138
+    Z
+  "/>
+  <!-- True circle (cx=128, cy=72, r=24) split cleanly by a 10 px horizontal trajectory gap (y=67..77) -->
+  <!-- Chord half-width at dy=5: sqrt(24^2 - 5^2) = sqrt(551) = 23.47 -->
+  <path fill="#000000" d="
+    M 104.53 67
+    A 24 24 0 0 1 151.47 67
+    Z
+  "/>
+  <path fill="#000000" d="
+    M 151.47 77
+    A 24 24 0 0 1 104.53 77
+    Z
+  "/>
+</svg>
+</g><text x="196" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">32px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept A" viewBox="0 0 256 256" x="238" y="564" width="16" height="16" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept A</title>
+  <!-- Thick rounded U-bay (outer R=86, inner R=52, wall=34, cap r=17) -->
+  <path fill="#000000" d="
+    M 42 104
+    A 17 17 0 0 1 76 104
+    L 76 138
+    A 52 52 0 0 0 180 138
+    L 180 104
+    A 17 17 0 0 1 214 104
+    L 214 138
+    A 86 86 0 0 1 42 138
+    Z
+  "/>
+  <!-- True circle (cx=128, cy=72, r=24) split cleanly by a 10 px horizontal trajectory gap (y=67..77) -->
+  <!-- Chord half-width at dy=5: sqrt(24^2 - 5^2) = sqrt(551) = 23.47 -->
+  <path fill="#000000" d="
+    M 104.53 67
+    A 24 24 0 0 1 151.47 67
+    Z
+  "/>
+  <path fill="#000000" d="
+    M 151.47 77
+    A 24 24 0 0 1 104.53 77
+    Z
+  "/>
+</svg>
+</g><text x="246" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">16px</text><text x="90.0" y="636" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#161616">A · Dock Arc</text><text x="90.0" y="664" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="700" fill="#161616" letter-spacing="1.5">RECOMMENDED</text><text x="90.0" y="698" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">Lengkung U seimbang dengan titik bulat</text><text x="90.0" y="724" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">terbelah lintasan horizontal</text><rect x="562.667" y="150" width="474.667" height="630" rx="18" fill="#fff" stroke="#e4e4e0" stroke-width="1"/><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept B" viewBox="0 0 256 256" x="592.667" y="190" width="414.667" height="300" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept B</title>
+  <!-- Wide cargo-bay cradle (outer R=90, inner R=54, wall=36, cap r=18) -->
+  <path fill="#000000" d="
+    M 38 134
+    A 18 18 0 0 1 74 134
+    A 54 54 0 0 0 182 134
+    A 18 18 0 0 1 218 134
+    A 90 90 0 0 1 38 134
+    Z
+  "/>
+  <!-- Vertical gravity drop capsule descending cleanly into the bay -->
+  <rect fill="#000000" x="116" y="34" width="24" height="50" rx="12"/>
+  <!-- Resting payload dot inside the harbor cavity -->
+  <circle fill="#000000" cx="128" cy="128" r="24"/>
+</svg>
+</g><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept B" viewBox="0 0 256 256" x="592.667" y="516" width="64" height="64" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept B</title>
+  <!-- Wide cargo-bay cradle (outer R=90, inner R=54, wall=36, cap r=18) -->
+  <path fill="#000000" d="
+    M 38 134
+    A 18 18 0 0 1 74 134
+    A 54 54 0 0 0 182 134
+    A 18 18 0 0 1 218 134
+    A 90 90 0 0 1 38 134
+    Z
+  "/>
+  <!-- Vertical gravity drop capsule descending cleanly into the bay -->
+  <rect fill="#000000" x="116" y="34" width="24" height="50" rx="12"/>
+  <!-- Resting payload dot inside the harbor cavity -->
+  <circle fill="#000000" cx="128" cy="128" r="24"/>
+</svg>
+</g><text x="624.667" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">64px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept B" viewBox="0 0 256 256" x="682.667" y="548" width="32" height="32" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept B</title>
+  <!-- Wide cargo-bay cradle (outer R=90, inner R=54, wall=36, cap r=18) -->
+  <path fill="#000000" d="
+    M 38 134
+    A 18 18 0 0 1 74 134
+    A 54 54 0 0 0 182 134
+    A 18 18 0 0 1 218 134
+    A 90 90 0 0 1 38 134
+    Z
+  "/>
+  <!-- Vertical gravity drop capsule descending cleanly into the bay -->
+  <rect fill="#000000" x="116" y="34" width="24" height="50" rx="12"/>
+  <!-- Resting payload dot inside the harbor cavity -->
+  <circle fill="#000000" cx="128" cy="128" r="24"/>
+</svg>
+</g><text x="698.667" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">32px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept B" viewBox="0 0 256 256" x="740.667" y="564" width="16" height="16" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept B</title>
+  <!-- Wide cargo-bay cradle (outer R=90, inner R=54, wall=36, cap r=18) -->
+  <path fill="#000000" d="
+    M 38 134
+    A 18 18 0 0 1 74 134
+    A 54 54 0 0 0 182 134
+    A 18 18 0 0 1 218 134
+    A 90 90 0 0 1 38 134
+    Z
+  "/>
+  <!-- Vertical gravity drop capsule descending cleanly into the bay -->
+  <rect fill="#000000" x="116" y="34" width="24" height="50" rx="12"/>
+  <!-- Resting payload dot inside the harbor cavity -->
+  <circle fill="#000000" cx="128" cy="128" r="24"/>
+</svg>
+</g><text x="748.667" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">16px</text><text x="592.6666666666667" y="636" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#161616">B · Gravity Cradle</text><text x="592.6666666666667" y="670" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">U rendah dengan kapsul gerak jatuh dan</text><text x="592.6666666666667" y="696" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">titik bersarang</text><rect x="1065.33" y="150" width="474.667" height="630" rx="18" fill="#fff" stroke="#e4e4e0" stroke-width="1"/><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept C" viewBox="0 0 256 256" x="1095.33" y="190" width="414.667" height="300" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept C</title>
+  <!-- Bold architectural U-dock with flat rounded top and soft outer base -->
+  <path fill="#000000" d="
+    M 40 92
+    A 12 12 0 0 1 52 80
+    L 72 80
+    A 12 12 0 0 1 84 92
+    L 84 142
+    A 44 44 0 0 0 172 142
+    L 172 92
+    A 12 12 0 0 1 184 80
+    L 204 80
+    A 12 12 0 0 1 216 92
+    L 216 142
+    A 88 88 0 0 1 40 142
+    Z
+  "/>
+  <!-- Falling payload orb (cx=128, cy=66, r=28) with exact 15 deg diagonal motion gap (10 px wide) -->
+  <g transform="rotate(-15 128 66)">
+    <!-- Chord half-width at dy=5: sqrt(28^2 - 5^2) = sqrt(759) = 27.55 -->
+    <path fill="#000000" d="
+      M 100.45 61
+      A 28 28 0 0 1 155.55 61
+      Z
+    "/>
+    <path fill="#000000" d="
+      M 155.55 71
+      A 28 28 0 0 1 100.45 71
+      Z
+    "/>
+  </g>
+</svg>
+</g><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept C" viewBox="0 0 256 256" x="1095.33" y="516" width="64" height="64" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept C</title>
+  <!-- Bold architectural U-dock with flat rounded top and soft outer base -->
+  <path fill="#000000" d="
+    M 40 92
+    A 12 12 0 0 1 52 80
+    L 72 80
+    A 12 12 0 0 1 84 92
+    L 84 142
+    A 44 44 0 0 0 172 142
+    L 172 92
+    A 12 12 0 0 1 184 80
+    L 204 80
+    A 12 12 0 0 1 216 92
+    L 216 142
+    A 88 88 0 0 1 40 142
+    Z
+  "/>
+  <!-- Falling payload orb (cx=128, cy=66, r=28) with exact 15 deg diagonal motion gap (10 px wide) -->
+  <g transform="rotate(-15 128 66)">
+    <!-- Chord half-width at dy=5: sqrt(28^2 - 5^2) = sqrt(759) = 27.55 -->
+    <path fill="#000000" d="
+      M 100.45 61
+      A 28 28 0 0 1 155.55 61
+      Z
+    "/>
+    <path fill="#000000" d="
+      M 155.55 71
+      A 28 28 0 0 1 100.45 71
+      Z
+    "/>
+  </g>
+</svg>
+</g><text x="1127.33" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">64px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept C" viewBox="0 0 256 256" x="1185.33" y="548" width="32" height="32" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept C</title>
+  <!-- Bold architectural U-dock with flat rounded top and soft outer base -->
+  <path fill="#000000" d="
+    M 40 92
+    A 12 12 0 0 1 52 80
+    L 72 80
+    A 12 12 0 0 1 84 92
+    L 84 142
+    A 44 44 0 0 0 172 142
+    L 172 92
+    A 12 12 0 0 1 184 80
+    L 204 80
+    A 12 12 0 0 1 216 92
+    L 216 142
+    A 88 88 0 0 1 40 142
+    Z
+  "/>
+  <!-- Falling payload orb (cx=128, cy=66, r=28) with exact 15 deg diagonal motion gap (10 px wide) -->
+  <g transform="rotate(-15 128 66)">
+    <!-- Chord half-width at dy=5: sqrt(28^2 - 5^2) = sqrt(759) = 27.55 -->
+    <path fill="#000000" d="
+      M 100.45 61
+      A 28 28 0 0 1 155.55 61
+      Z
+    "/>
+    <path fill="#000000" d="
+      M 155.55 71
+      A 28 28 0 0 1 100.45 71
+      Z
+    "/>
+  </g>
+</svg>
+</g><text x="1201.33" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">32px</text><g filter="url(#grey)"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gravbay concept C" viewBox="0 0 256 256" x="1243.33" y="564" width="16" height="16" preserveAspectRatio="xMidYMid meet">
+  <title>gravbay concept C</title>
+  <!-- Bold architectural U-dock with flat rounded top and soft outer base -->
+  <path fill="#000000" d="
+    M 40 92
+    A 12 12 0 0 1 52 80
+    L 72 80
+    A 12 12 0 0 1 84 92
+    L 84 142
+    A 44 44 0 0 0 172 142
+    L 172 92
+    A 12 12 0 0 1 184 80
+    L 204 80
+    A 12 12 0 0 1 216 92
+    L 216 142
+    A 88 88 0 0 1 40 142
+    Z
+  "/>
+  <!-- Falling payload orb (cx=128, cy=66, r=28) with exact 15 deg diagonal motion gap (10 px wide) -->
+  <g transform="rotate(-15 128 66)">
+    <!-- Chord half-width at dy=5: sqrt(28^2 - 5^2) = sqrt(759) = 27.55 -->
+    <path fill="#000000" d="
+      M 100.45 61
+      A 28 28 0 0 1 155.55 61
+      Z
+    "/>
+    <path fill="#000000" d="
+      M 155.55 71
+      A 28 28 0 0 1 100.45 71
+      Z
+    "/>
+  </g>
+</svg>
+</g><text x="1251.33" y="600" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" fill="#8a8a8a" text-anchor="middle">16px</text><text x="1095.3333333333335" y="636" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#161616">C · Harbor Monolith</text><text x="1095.3333333333335" y="670" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">U arsitektural tegas dengan potongan</text><text x="1095.3333333333335" y="696" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" fill="#555">lintasan 15 derajat</text></svg>

@@ -1,0 +1,16 @@
+<svg fill="#000000" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 256" width="920" height="256" role="img" aria-label="gravbay"><title>gravbay</title>
+  
+  <!-- Symbol on left (gap to wordmark = dot width 48 * 1.5 = 72 px from x=218 -> x=290) -->
+  <path fill="#000000" d="
+    M 38 134
+    A 18 18 0 0 1 74 134
+    A 54 54 0 0 0 182 134
+    A 18 18 0 0 1 218 134
+    A 90 90 0 0 1 38 134
+    Z
+  "/>
+  <rect fill="#000000" x="116" y="34" width="24" height="50" rx="12"/>
+  <circle fill="#000000" cx="128" cy="128" r="24"/>
+  <!-- Live wordmark: convert to outlines for print/trademark lock; assumes Inter / Geist SemiBold -->
+  <text x="290" y="172" font-family="Inter, Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="144" font-weight="600" letter-spacing="-1.44" fill="#000000">gravbay</text>
+</svg>

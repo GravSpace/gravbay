@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="gravbay concept A">
+  <title>gravbay concept A</title>
+  <!-- Thick rounded U-bay (outer R=86, inner R=52, wall=34, cap r=17) -->
+  <path fill="#000000" d="
+    M 42 104
+    A 17 17 0 0 1 76 104
+    L 76 138
+    A 52 52 0 0 0 180 138
+    L 180 104
+    A 17 17 0 0 1 214 104
+    L 214 138
+    A 86 86 0 0 1 42 138
+    Z
+  "/>
+  <!-- True circle (cx=128, cy=72, r=24) split cleanly by a 10 px horizontal trajectory gap (y=67..77) -->
+  <!-- Chord half-width at dy=5: sqrt(24^2 - 5^2) = sqrt(551) = 23.47 -->
+  <path fill="#000000" d="
+    M 104.53 67
+    A 24 24 0 0 1 151.47 67
+    Z
+  "/>
+  <path fill="#000000" d="
+    M 151.47 77
+    A 24 24 0 0 1 104.53 77
+    Z
+  "/>
+</svg>

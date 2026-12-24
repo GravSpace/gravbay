@@ -1,0 +1,37 @@
+services:
+  sftp:
+    image: linuxserver/openssh-server:latest
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: UTC
+      USER_NAME: gravbay
+      USER_PASSWORD: gravbay-test-password
+      PASSWORD_ACCESS: "true"
+    ports:
+      - "2222:2222"
+
+  # Enabled in M4 integration tests
+  vsftpd:
+    image: fauria/vsftpd:latest
+    profiles: ["m4"]
+    environment:
+      FTP_USER: gravbay
+      FTP_PASS: gravbay-test-password
+      PASV_ADDRESS: 127.0.0.1
+      PASV_MIN_PORT: "21100"
+      PASV_MAX_PORT: "21110"
+    ports:
+      - "2121:21"
+      - "21100-21110:21100-21110"
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["m4"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: gravbay
+      MINIO_ROOT_PASSWORD: gravbay-test-password
+    ports:
+      - "9000:9000"
+      - "9001:9001"

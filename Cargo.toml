@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/gravbay-core",
+    "crates/gravbay-protocols",
+    "crates/gravbay-transfer",
+    "crates/gravbay-app",
+]
+
+[workspace.package]
+version = "0.1.0-beta.1"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/GravSpace/gravbay"
+rust-version = "1.89"
+
+[workspace.dependencies]
+gravbay-core = { path = "crates/gravbay-core" }
+gravbay-protocols = { path = "crates/gravbay-protocols" }
+gravbay-transfer = { path = "crates/gravbay-transfer" }
+
+# Async & error handling
+anyhow = "1"
+async-trait = "0.1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "fs", "net", "macros", "process"] }
+
+# Serialization & config
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+
+# Security & crypto
+base64 = "0.22"
+keyring = "4.2"
+sha2 = "0.10"
+zeroize = { version = "1.9", features = ["derive"] }
+
+# Logging (local only, zero telemetry)
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Protocols
+russh = "0.65"
+russh-sftp = "4.0"
+suppaftp = { version = "13.1", default-features = false, features = ["tokio-rustls-ring", "deprecated"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = "1.16"
+webpki-roots = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2", "charset"] }
+quick-xml = "0.41"
+futures-util = "0.3"
+aws-sdk-s3 = "1.122"
+aws-credential-types = "1.2"
+
+# File watching & OS launcher (M5 remote edit)
+notify = "9.0"
+open = "5.4"
+
+# UI (pinned GPUI Kit bundling official gpui 0.3.0, gpui_platform 0.3.0, gpui-component 1.1.0, Lucide assets)
+# Requires Rust >= 1.100.0 (str::trim_prefix & std::mem::DropGuard stabilized in 1.100)
+gpui-kit = { version = "=1.1.0", features = ["syntect"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "warn"

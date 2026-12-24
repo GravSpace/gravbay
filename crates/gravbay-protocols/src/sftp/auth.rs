@@ -149,13 +149,18 @@ async fn authenticate_via_agent(
     #[cfg(windows)]
     let mut agent = match AgentClient::connect_pageant().await {
         Ok(client) => client.dynamic(),
-        Err(_) => AgentClient::connect_env()
-            .await
-            .map(AgentClient::dynamic)
-            .map_err(|err| CoreError::AuthFailed {
-                target: bookmark.name.clone(),
-                reason: format!("no SSH agent available (Pageant / OpenSSH): {err}"),
-            })?,
+        Err(_) => {
+            let pipe = std::env::var_os("SSH_AUTH_SOCK")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| std::ffi::OsString::from(r"\\.\pipe\openssh-ssh-agent"));
+            AgentClient::connect_named_pipe(pipe)
+                .await
+                .map(AgentClient::dynamic)
+                .map_err(|err| CoreError::AuthFailed {
+                    target: bookmark.name.clone(),
+                    reason: format!("no SSH agent available (Pageant / OpenSSH): {err}"),
+                })?
+        }
     };
     #[cfg(not(windows))]
     let mut agent = AgentClient::connect_env()

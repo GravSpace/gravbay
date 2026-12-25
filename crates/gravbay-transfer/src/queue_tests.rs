@@ -381,7 +381,11 @@ async fn reconnect_factory_swaps_dropped_session_and_completes() {
     wait_for(&queue, |s| s.jobs[0].state == TransferState::Completed).await;
     assert!(calls.load(Ordering::SeqCst) >= 1);
     assert_eq!(
-        healthy_state.lock().expect("lock").files.get(remote.as_str()),
+        healthy_state
+            .lock()
+            .expect("lock")
+            .files
+            .get(remote.as_str()),
         Some(&b"hello-reconnect".to_vec())
     );
 }

@@ -169,7 +169,10 @@ impl RemoteReader for TelegramReader {
 
 /// Callback invoked when a Telegram upload completes so the manifest can be updated.
 pub(super) type OnFinishFn = Arc<
-    dyn Fn(DriveFileMeta, Vec<i32>) -> std::pin::Pin<Box<dyn std::future::Future<Output = CoreResult<()>> + Send>>
+    dyn Fn(
+            DriveFileMeta,
+            Vec<i32>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CoreResult<()>> + Send>>
         + Send
         + Sync,
 >;
@@ -228,11 +231,9 @@ impl TelegramWriter {
             let file = File::create(&tmp).await?;
             self.part_buf = Some((tmp, file, 0));
         }
-        self.part_buf
-            .as_mut()
-            .ok_or_else(|| CoreError::Connection {
-                message: "temp upload buffer missing".to_string(),
-            })
+        self.part_buf.as_mut().ok_or_else(|| CoreError::Connection {
+            message: "temp upload buffer missing".to_string(),
+        })
     }
 
     async fn flush_current_part(&mut self, final_part: bool) -> CoreResult<()> {

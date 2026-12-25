@@ -1,5 +1,6 @@
 //! Zero-telemetry GitHub Releases update checker, downloader, and SHA-256 verifier.
 
+mod assets;
 pub mod semver;
 
 use std::path::{Path, PathBuf};
@@ -86,10 +87,10 @@ struct GhRelease {
 }
 
 #[derive(Debug, Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
-    size: u64,
+pub(crate) struct GhAsset {
+    pub(crate) name: String,
+    pub(crate) browser_download_url: String,
+    pub(crate) size: u64,
 }
 
 /// Check GitHub Releases for a newer version than `current_version`.
@@ -256,7 +257,7 @@ fn pick_newest_release(
                 low == "sha256sums" || low.ends_with(".sha256") || low.ends_with(".sha256sum")
             })
             .map(|a| a.browser_download_url.clone());
-        let asset = select_platform_asset(&rel.assets);
+        let asset = assets::select_platform_asset(&rel.assets);
         best = Some(UpdateInfo {
             title: rel
                 .name
@@ -271,33 +272,6 @@ fn pick_newest_release(
         });
     }
     best
-}
-
-fn select_platform_asset(assets: &[GhAsset]) -> Option<UpdateAsset> {
-    let os = std::env::consts::OS;
-    let found = match os {
-        "macos" => assets
-            .iter()
-            .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg")),
-        "linux" => assets
-            .iter()
-            .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
-            .or_else(|| {
-                assets
-                    .iter()
-                    .find(|a| a.name.to_ascii_lowercase().ends_with(".tar.gz"))
-            }),
-        "windows" => assets.iter().find(|a| {
-            let low = a.name.to_ascii_lowercase();
-            low.ends_with(".zip") && low.contains("win")
-        }),
-        _ => None,
-    }?;
-    Some(UpdateAsset {
-        name: found.name.clone(),
-        download_url: found.browser_download_url.clone(),
-        size: found.size,
-    })
 }
 
 fn find_expected_sha256(content: &str, asset_name: &str) -> Option<String> {

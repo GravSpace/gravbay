@@ -327,10 +327,7 @@ impl TransferQueue {
     #[must_use]
     pub fn snapshot_if_changed(&self, last_rev: u64) -> Option<(u64, QueueSnapshot)> {
         let mut g = self.inner.lock().ok()?;
-        let active = g
-            .jobs
-            .iter()
-            .any(|j| j.state == TransferState::Running);
+        let active = g.jobs.iter().any(|j| j.state == TransferState::Running);
         if !active && g.revision == last_rev {
             return None;
         }
@@ -416,7 +413,7 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
         }
     }
     let count = to_launch.len();
-            for (fs, job, rule, retry, sig) in to_launch {
+    for (fs, job, rule, retry, sig) in to_launch {
         let inner_c = Arc::clone(inner);
         let wake_c = Arc::clone(wake);
         let rt_c = rt.clone();
@@ -437,10 +434,7 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
 
 fn build_snapshot(g: &mut QueueInner) -> QueueSnapshot {
     let now = Instant::now();
-    let active = g
-        .jobs
-        .iter()
-        .any(|j| j.state == TransferState::Running);
+    let active = g.jobs.iter().any(|j| j.state == TransferState::Running);
     let global_bps = if active {
         g.global_tracker.bytes_per_sec(now)
     } else {

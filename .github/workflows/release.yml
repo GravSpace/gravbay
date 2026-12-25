@@ -1,4 +1,4 @@
-name: Release (Beta)
+name: Release
 
 on:
   push:
@@ -35,20 +35,39 @@ jobs:
 
   build-macos:
     needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Package macOS .dmg
+        with:
+          key: macos-${{ matrix.arch }}
+      - name: Install create-dmg
+        run: brew install create-dmg
+      - name: Package macOS .dmg (${{ matrix.arch }})
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEYCHAIN_PROFILE: ${{ secrets.APPLE_NOTARY_KEYCHAIN_PROFILE }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
           chmod +x scripts/package-macos.sh
-          ./scripts/package-macos.sh "${VERSION}"
+          ./scripts/package-macos.sh "${VERSION}" --target "${{ matrix.target }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: gravbay-macos-dmg
+          name: gravbay-macos-${{ matrix.arch }}
           path: dist/*.dmg
 
   build-linux:
@@ -62,10 +81,18 @@ jobs:
           sudo apt-get install -y \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
-            libdbus-1-dev libsecret-1-dev pkg-config fuse
+            libdbus-1-dev libsecret-1-dev pkg-config curl
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Package Linux AppImage
+      - uses: taiki-e/install-action@cargo-deb
+      - name: Install appimagetool
+        run: |
+          sudo curl -fsSL \
+            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage \
+            -o /usr/local/bin/appimagetool
+          sudo chmod +x /usr/local/bin/appimagetool
+      - name: Package Linux AppImage and .deb
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -76,32 +103,55 @@ jobs:
           name: gravbay-linux
           path: |
             dist/*.AppImage
+            dist/*.deb
             dist/*.tar.gz
 
   build-windows:
     needs: version
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Build Windows release binary
-        run: cargo build --release -p gravbay-app
-      - name: Package Windows zip
+        with:
+          key: windows-${{ matrix.arch }}
+      - name: Ensure Inno Setup and WiX v4
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Get-Command wix.exe -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version "4.*"
+            echo "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+          }
+      - name: Package Windows installers (${{ matrix.arch }})
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          New-Item -ItemType Directory -Force -Path dist/gravbay-win | Out-Null
-          Copy-Item target/release/gravbay.exe dist/gravbay-win/gravbay.exe
-          Copy-Item assets/icons/gravbay.ico dist/gravbay-win/gravbay.ico
-          Copy-Item LICENSE dist/gravbay-win/LICENSE
-          Copy-Item NOTICE dist/gravbay-win/NOTICE
-          Compress-Archive -Path dist/gravbay-win/* -DestinationPath "dist/gravbay-$env:VERSION-windows-x86_64.zip" -Force
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+        run: ./scripts/package-windows.ps1 -Version "$env:VERSION" -Target "${{ matrix.target }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: gravbay-windows-zip
-          path: dist/*.zip
+          name: gravbay-windows-${{ matrix.arch }}
+          path: |
+            dist/*-setup.exe
+            dist/*.msi
+            dist/*.zip
 
   publish-release:
     needs: [build-macos, build-linux, build-windows]

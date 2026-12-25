@@ -2,9 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
-use gpui_kit::{
-    div, px, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled,
-};
+use gpui_kit::{div, px, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled};
 
 use crate::components::modal_ui::{
     dialog_btn, field_row, modal_shell_svg, password_field_row, ModalHeader,
@@ -48,18 +46,30 @@ pub fn render_telegram_login_modal(
         TelegramAuthStep::Phone => (
             "Enter your Telegram phone number with country code.",
             field_row(p, "Phone number (e.g. +62812...)", &inputs.phone).into_any_element(),
-            if draft.busy { "Sending…" } else { "Send code" },
+            if draft.busy {
+                "Sending…"
+            } else {
+                "Send code"
+            },
         ),
         TelegramAuthStep::Code => (
             "Enter the verification code sent to your Telegram app.",
             field_row(p, "Login code", &inputs.code).into_any_element(),
-            if draft.busy { "Verifying…" } else { "Verify code" },
+            if draft.busy {
+                "Verifying…"
+            } else {
+                "Verify code"
+            },
         ),
         TelegramAuthStep::Password2Fa => (
             "Two-step verification is enabled on this account.",
             password_field_row(p, "Cloud password (not stored)", &inputs.password)
                 .into_any_element(),
-            if draft.busy { "Signing in…" } else { "Sign in" },
+            if draft.busy {
+                "Signing in…"
+            } else {
+                "Sign in"
+            },
         ),
     };
 
@@ -144,11 +154,7 @@ pub fn render_telegram_login_modal(
 
 fn step_pill(p: Palette, label: &'static str, active: bool) -> impl IntoElement {
     div()
-        .text_color(if active {
-            p.text_primary
-        } else {
-            p.text_muted
-        })
+        .text_color(if active { p.text_primary } else { p.text_muted })
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {

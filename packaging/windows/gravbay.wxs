@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WiX v4 definition for per-user Gravbay Windows Installer (.msi). -->
+<!-- Build via: wix build gravbay.wxs -arch <x64|arm64> -d Version=x.y.z -d UpgradeCode=... -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Gravbay"
+    Manufacturer="Gravbay Contributors"
+    Version="$(var.Version)"
+    UpgradeCode="$(var.UpgradeCode)"
+    Scope="perUser"
+    InstallerVersion="500"
+    Compressed="yes">
+
+    <SummaryInformation
+      Description="Gravbay — Native cross-platform file transfer client"
+      Manufacturer="Gravbay Contributors" />
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of Gravbay is already installed." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="GravbayIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="GravbayIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/GravSpace/gravbay" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Gravbay">
+        <Component Id="MainExecutable" Guid="*">
+          <File Id="GravbayExe" Source="$(var.ExePath)" />
+          <RegistryValue
+            Root="HKCU"
+            Key="Software\Gravbay"
+            Name="InstallPath"
+            Type="string"
+            Value="[INSTALLFOLDER]"
+            KeyPath="yes" />
+        </Component>
+        <Component Id="LicenseFiles" Guid="*">
+          <File Id="LicenseTxt" Source="$(var.LicensePath)" />
+          <File Id="NoticeTxt" Source="$(var.NoticePath)" />
+          <RegistryValue
+            Root="HKCU"
+            Key="Software\Gravbay"
+            Name="LicenseInstalled"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="*">
+        <Shortcut
+          Id="GravbayStartMenuShortcut"
+          Name="Gravbay"
+          Description="Native cross-platform file transfer client"
+          Target="[INSTALLFOLDER]gravbay.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="GravbayIcon" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Gravbay"
+          Name="StartMenuShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Gravbay" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="LicenseFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

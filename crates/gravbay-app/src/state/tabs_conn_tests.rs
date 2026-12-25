@@ -164,7 +164,14 @@ impl RemoteFs for StubFs {
 }
 
 fn stub_bm(id: &str) -> Bookmark {
-    Bookmark::new(id, id, ProtocolKind::S3, "localhost", "u", AuthMethod::SshAgent)
+    Bookmark::new(
+        id,
+        id,
+        ProtocolKind::S3,
+        "localhost",
+        "u",
+        AuthMethod::SshAgent,
+    )
 }
 
 #[test]

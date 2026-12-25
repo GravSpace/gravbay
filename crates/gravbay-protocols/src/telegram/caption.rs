@@ -77,7 +77,10 @@ fn format_part_line(meta: &CaptionMeta) -> Option<String> {
     } else {
         format!("{}, {} B", format_bytes(meta.part_size), meta.part_size)
     };
-    Some(format!("{PART_LABEL} {part_num}/{} ({size_text})", meta.parts))
+    Some(format!(
+        "{PART_LABEL} {part_num}/{} ({size_text})",
+        meta.parts
+    ))
 }
 
 fn push_line(text: &mut String, cursor: &mut usize, line: &str) {
@@ -91,19 +94,17 @@ fn push_line(text: &mut String, cursor: &mut usize, line: &str) {
 
 fn push_entity_bold(entities: &mut Vec<tl::enums::MessageEntity>, offset: usize, len: usize) {
     if let (Ok(offset), Ok(length)) = (i32::try_from(offset), i32::try_from(len)) {
-        entities.push(tl::enums::MessageEntity::Bold(tl::types::MessageEntityBold {
-            offset,
-            length,
-        }));
+        entities.push(tl::enums::MessageEntity::Bold(
+            tl::types::MessageEntityBold { offset, length },
+        ));
     }
 }
 
 fn push_entity_code(entities: &mut Vec<tl::enums::MessageEntity>, offset: usize, len: usize) {
     if let (Ok(offset), Ok(length)) = (i32::try_from(offset), i32::try_from(len)) {
-        entities.push(tl::enums::MessageEntity::Code(tl::types::MessageEntityCode {
-            offset,
-            length,
-        }));
+        entities.push(tl::enums::MessageEntity::Code(
+            tl::types::MessageEntityCode { offset, length },
+        ));
     }
 }
 
@@ -267,7 +268,10 @@ mod tests {
             part_size: 0,
         };
         let rendered_empty = format_caption_message(&empty);
-        assert_eq!(rendered_empty.text, "/Docs/empty.txt\nSize: 0 B\ngravbay:v1");
+        assert_eq!(
+            rendered_empty.text,
+            "/Docs/empty.txt\nSize: 0 B\ngravbay:v1"
+        );
         assert_eq!(parse_caption(&rendered_empty.text), Some(empty));
 
         let part0 = CaptionMeta {
@@ -278,7 +282,9 @@ mod tests {
             part_size: 1_992_294_400,
         };
         let rendered_p0 = format_caption_message(&part0);
-        assert!(rendered_p0.text.contains("Part: 1/2 (1.9 GB, 1992294400 B)"));
+        assert!(rendered_p0
+            .text
+            .contains("Part: 1/2 (1.9 GB, 1992294400 B)"));
         assert_eq!(parse_caption(&rendered_p0.text), Some(part0));
         assert_eq!(rendered_p0.entities.len(), 4);
     }

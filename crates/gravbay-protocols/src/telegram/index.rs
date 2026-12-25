@@ -309,7 +309,9 @@ mod tests {
         let mut idx = DriveIndex::default();
         let docs = RemotePath::parse("/Docs").unwrap_or_else(|_| RemotePath::root());
         idx.mkdir(&docs);
-        let file = docs.join("notes.txt").unwrap_or_else(|_| RemotePath::root());
+        let file = docs
+            .join("notes.txt")
+            .unwrap_or_else(|_| RemotePath::root());
         idx.upsert_file(
             &file,
             DriveFileMeta {

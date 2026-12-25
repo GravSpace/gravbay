@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Gravbay
+Comment=Native cross-platform file transfer client
+Exec=gravbay
+Icon=gravbay
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;Utility;
+StartupWMClass=gravbay

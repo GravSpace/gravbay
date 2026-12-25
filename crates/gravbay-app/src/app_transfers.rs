@@ -25,7 +25,8 @@ struct UploadItem {
 pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayApp>) {
     let rt = app.runtime.handle().clone();
     let queue = app.transfer_queue.clone();
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Option<(u64, gravbay_transfer::QueueSnapshot)>>(1);
+    let (tx, mut rx) =
+        tokio::sync::mpsc::channel::<Option<(u64, gravbay_transfer::QueueSnapshot)>>(1);
     let active_flag = Arc::new(std::sync::atomic::AtomicBool::new(
         app.transfer_snapshot.summary.active_count > 0
             || app.transfer_snapshot.summary.queued_count > 0,
@@ -63,8 +64,7 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
             let updated = this.update(cx, |app, cx| {
                 let mut changed = false;
                 if let Some((_, snap)) = maybe_snap {
-                    let is_busy =
-                        snap.summary.active_count > 0 || snap.summary.queued_count > 0;
+                    let is_busy = snap.summary.active_count > 0 || snap.summary.queued_count > 0;
                     active_flag.store(is_busy, std::sync::atomic::Ordering::Relaxed);
                     let completed_uploads = snap
                         .jobs
@@ -83,8 +83,7 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
                             app.modal = Some(ActiveModal::Conflict(conflict));
                         }
                     }
-                    if completed_uploads > last_completed_uploads
-                        && app.tabs.active().fs.is_some()
+                    if completed_uploads > last_completed_uploads && app.tabs.active().fs.is_some()
                     {
                         last_completed_uploads = completed_uploads;
                         let path = app.tabs.active().browser.current_path.clone();

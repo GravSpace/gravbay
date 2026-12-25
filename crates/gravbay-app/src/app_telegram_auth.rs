@@ -9,9 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::app::{on_view, GravbayApp};
 use crate::app_ops::{create_focused_input, create_input, spawn_connect};
-use crate::components::telegram_login_modal::{
-    render_telegram_login_modal, TelegramLoginInputs,
-};
+use crate::components::telegram_login_modal::{render_telegram_login_modal, TelegramLoginInputs};
 use crate::keyring_store::KeyringStore;
 use crate::state::telegram::{TelegramAuthDraft, TelegramAuthStep};
 use crate::state::{ActiveModal, Toast};
@@ -24,11 +22,7 @@ pub(crate) struct ActiveTelegramAuth {
 }
 
 impl GravbayApp {
-    pub(crate) fn open_telegram_login(
-        &mut self,
-        bookmark: Bookmark,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_telegram_login(&mut self, bookmark: Bookmark, cx: &mut Context<Self>) {
         self.modal = Some(ActiveModal::TelegramLogin(TelegramAuthDraft::new(bookmark)));
         self.tg_auth = None;
         cx.notify();

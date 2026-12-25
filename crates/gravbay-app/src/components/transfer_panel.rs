@@ -65,12 +65,11 @@ pub fn render_transfer_panel(
     if has_active && summary.total_bytes > 0 {
         let pct = (summary.progress().clamp(0.0, 1.0) * 100.0).max(0.0);
         panel = panel.child(
-            div().w_full().h(px(3.0)).bg(p.bg_hover).child(
-                div()
-                    .h_full()
-                    .w(relative(pct / 100.0))
-                    .bg(p.signal_amber),
-            ),
+            div()
+                .w_full()
+                .h(px(3.0))
+                .bg(p.bg_hover)
+                .child(div().h_full().w(relative(pct / 100.0)).bg(p.signal_amber)),
         );
     }
 
@@ -120,19 +119,24 @@ pub fn render_transfer_panel(
     let jobs = Rc::new(snapshot.jobs.clone());
     let count = jobs.len();
 
-    let list = div().id("tr-scroll").flex_1().min_h(px(0.0)).w_full().child(
-        uniform_list("gravbay-transfer-list", count, move |range, _, _| {
-            range
-                .map(|idx| {
-                    // Show newest jobs first without reversing the backing Vec.
-                    let job = &jobs[count - 1 - idx];
-                    render_job_row(p, job, &row_cb)
-                })
-                .collect()
-        })
+    let list = div()
+        .id("tr-scroll")
+        .flex_1()
+        .min_h(px(0.0))
         .w_full()
-        .h_full(),
-    );
+        .child(
+            uniform_list("gravbay-transfer-list", count, move |range, _, _| {
+                range
+                    .map(|idx| {
+                        // Show newest jobs first without reversing the backing Vec.
+                        let job = &jobs[count - 1 - idx];
+                        render_job_row(p, job, &row_cb)
+                    })
+                    .collect()
+            })
+            .w_full()
+            .h_full(),
+        );
     panel.child(list)
 }
 
@@ -205,7 +209,10 @@ fn render_header(
     if has_active {
         let speed = format!("{}/s", format_bytes(summary.bytes_per_sec));
         let pct = if summary.total_bytes > 0 {
-            format!("{}%", (summary.progress().clamp(0.0, 1.0) * 100.0).round() as u32)
+            format!(
+                "{}%",
+                (summary.progress().clamp(0.0, 1.0) * 100.0).round() as u32
+            )
         } else {
             String::new()
         };
@@ -290,11 +297,7 @@ fn header_btn(
     muted: bool,
     on_click: UiCallback,
 ) -> impl IntoElement {
-    let fg = if muted {
-        p.text_muted
-    } else {
-        p.text_primary
-    };
+    let fg = if muted { p.text_muted } else { p.text_primary };
     let mut btn = div()
         .id(id)
         .h(px(26.0))

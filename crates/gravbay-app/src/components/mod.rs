@@ -38,3 +38,6 @@ pub mod toolbar;
 pub mod transfer_panel;
 pub mod transfer_row;
 pub mod update_modal;
+pub mod update_modal_hero;
+pub mod update_modal_notes;
+pub mod update_modal_sections;

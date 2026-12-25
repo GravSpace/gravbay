@@ -193,7 +193,9 @@ mod tests {
             .ok()
             .flatten()
             .unwrap_or_default();
-        assert!(std::str::from_utf8(&tg).unwrap_or_default().contains("<svg"));
+        assert!(std::str::from_utf8(&tg)
+            .unwrap_or_default()
+            .contains("<svg"));
 
         for name in [
             IconName::Activity,

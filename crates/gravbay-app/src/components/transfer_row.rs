@@ -148,17 +148,12 @@ pub(crate) fn render_job_row(p: Palette, job: &TransferJob, cb: &RowCallbacks) -
             .child(left)
             .child(right),
     )
-    .child(
-        div()
-            .w_full()
-            .pl(px(42.0))
-            .child(progress_track(
-                p,
-                job.progress(),
-                bar_color,
-                is_running && job.total_bytes == 0,
-            )),
-    )
+    .child(div().w_full().pl(px(42.0)).child(progress_track(
+        p,
+        job.progress(),
+        bar_color,
+        is_running && job.total_bytes == 0,
+    )))
 }
 
 fn render_controls(p: Palette, job: &TransferJob, cb: &RowCallbacks) -> impl IntoElement {
@@ -177,9 +172,13 @@ fn render_controls(p: Palette, job: &TransferJob, cb: &RowCallbacks) -> impl Int
                     false,
                     move |w, cx| on_pause(id, w, cx),
                 ))
-                .child(cancel_icon_btn(p, format!("cancel-{}", id.0), move |w, cx| {
-                    on_cancel(id, w, cx);
-                }));
+                .child(cancel_icon_btn(
+                    p,
+                    format!("cancel-{}", id.0),
+                    move |w, cx| {
+                        on_cancel(id, w, cx);
+                    },
+                ));
         }
         TransferState::Paused => {
             let on_resume = cb.on_resume.clone();
@@ -193,9 +192,13 @@ fn render_controls(p: Palette, job: &TransferJob, cb: &RowCallbacks) -> impl Int
                     true,
                     move |w, cx| on_resume(id, w, cx),
                 ))
-                .child(cancel_icon_btn(p, format!("cancel-{}", id.0), move |w, cx| {
-                    on_cancel(id, w, cx);
-                }));
+                .child(cancel_icon_btn(
+                    p,
+                    format!("cancel-{}", id.0),
+                    move |w, cx| {
+                        on_cancel(id, w, cx);
+                    },
+                ));
         }
         TransferState::Failed { .. } | TransferState::Cancelled => {
             let on_retry = cb.on_retry.clone();

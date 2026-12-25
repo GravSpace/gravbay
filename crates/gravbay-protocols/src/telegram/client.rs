@@ -292,7 +292,8 @@ impl RemoteFs for TelegramClient {
             .ok_or_else(|| CoreError::NotFound {
                 path: path.as_str().to_string(),
             })?;
-        let mut reader = TelegramReader::open(self.running.client.clone(), self.peer, parts, offset);
+        let mut reader =
+            TelegramReader::open(self.running.client.clone(), self.peer, parts, offset);
         reader.read_next(len).await
     }
 

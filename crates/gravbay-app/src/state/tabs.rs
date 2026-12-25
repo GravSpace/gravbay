@@ -221,9 +221,7 @@ impl TabManager {
     pub fn sync_disconnected_states(&mut self) -> bool {
         let mut changed = false;
         for tab in &mut self.tabs {
-            if !tab.session_lost
-                && tab.fs.as_ref().is_some_and(|fs| !fs.is_connected())
-            {
+            if !tab.session_lost && tab.fs.as_ref().is_some_and(|fs| !fs.is_connected()) {
                 tab.session_lost = true;
                 tab.status_text = "Disconnected".to_string();
                 changed = true;

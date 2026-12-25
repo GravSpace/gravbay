@@ -8,7 +8,9 @@ use directories::ProjectDirs;
 use grammers_client::client::{LoginToken, PasswordToken};
 use grammers_client::{Client, SignInError};
 use grammers_mtsender::{InvocationError, SenderPool, SenderPoolFatHandle};
-use grammers_session::types::{ChannelState, DcOption, PeerId, PeerInfo, UpdateState, UpdatesState};
+use grammers_session::types::{
+    ChannelState, DcOption, PeerId, PeerInfo, UpdateState, UpdatesState,
+};
 use grammers_session::{BoxFuture, Session, SessionData};
 use gravbay_core::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
@@ -80,9 +82,10 @@ impl FileSession {
             let raw = std::fs::read_to_string(&path).map_err(|e| CoreError::Config {
                 message: format!("failed to read Telegram session {}: {e}", path.display()),
             })?;
-            let stored: StoredSession = serde_json::from_str(&raw).map_err(|e| CoreError::Config {
-                message: format!("corrupt Telegram session {}: {e}", path.display()),
-            })?;
+            let stored: StoredSession =
+                serde_json::from_str(&raw).map_err(|e| CoreError::Config {
+                    message: format!("corrupt Telegram session {}: {e}", path.display()),
+                })?;
             stored.into()
         } else {
             SessionData::default()
@@ -288,10 +291,13 @@ impl TelegramAuthSession {
 
     /// Submit the OTP code. Returns `Ok(true)` if signed in, `Ok(false)` if 2FA is required.
     pub async fn submit_code(&mut self, code: &str) -> CoreResult<bool> {
-        let token = self.login_token.as_ref().ok_or_else(|| CoreError::AuthFailed {
-            target: "Telegram".to_string(),
-            reason: "login code was not requested yet".to_string(),
-        })?;
+        let token = self
+            .login_token
+            .as_ref()
+            .ok_or_else(|| CoreError::AuthFailed {
+                target: "Telegram".to_string(),
+                reason: "login code was not requested yet".to_string(),
+            })?;
         match self.running.client.sign_in(token, code.trim()).await {
             Ok(_) => {
                 self.running.session.persist()?;
@@ -314,10 +320,13 @@ impl TelegramAuthSession {
 
     /// Complete sign-in using the user's 2FA cloud password.
     pub async fn submit_password(&mut self, password: &str) -> CoreResult<()> {
-        let token = self.password_token.take().ok_or_else(|| CoreError::AuthFailed {
-            target: "Telegram".to_string(),
-            reason: "no pending 2FA challenge".to_string(),
-        })?;
+        let token = self
+            .password_token
+            .take()
+            .ok_or_else(|| CoreError::AuthFailed {
+                target: "Telegram".to_string(),
+                reason: "no pending 2FA challenge".to_string(),
+            })?;
         self.running
             .client
             .check_password(token, password.as_bytes())

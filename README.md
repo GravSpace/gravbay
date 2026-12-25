@@ -8,7 +8,7 @@
 <p align="center">Files land where they belong.</p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0--beta.2-2F6BFF" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.2--beta.1-2F6BFF" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-22A06B" />
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-0E1A33" />
 </p>
@@ -17,11 +17,12 @@ Native cross-platform desktop file transfer client written in Rust and GPUI. Zer
 
 ## Status beta
 
-`0.1.0-beta.2` completes milestones M1–M5:
+`0.1.2-beta.1` completes milestones M1–M5 and adds Telegram Drive, connection state tracking, cross-platform installers, and the redesigned auto-updater:
 
-- **Protocols:** SFTP (`russh` + `russh-sftp`), FTP/FTPS (`suppaftp` + `rustls`), WebDAV (`reqwest` + `quick-xml`), and S3 / S3-compatible storage (`aws-sdk-s3` for AWS, MinIO, R2, Wasabi).
-- **Multi-tab browser:** independent connection tabs with virtualized list (`uniform_list`), sort by column, breadcrumb navigation, back/forward history, filter, hidden-file toggle, and compact (24 px) / comfortable (28 px) row density.
+- **Protocols:** SFTP (`russh` + `russh-sftp`), FTP/FTPS (`suppaftp` + `rustls` with dedicated transfer stream), WebDAV (`reqwest` + `quick-xml` with streaming reads), S3 / S3-compatible storage (`aws-sdk-s3` for AWS, MinIO, R2, Wasabi), and Telegram Drive (`grammers-client` with private channel index, readable `gravbay:v1` captions with legacy JSON recovery, chunked split/join, and auth modal). Automatic reconnect runs up to 3x on transient connection loss.
+- **Multi-tab browser:** independent connection tabs with virtualized list (`uniform_list`), sort by column, breadcrumb navigation, back/forward history, filter, hidden-file toggle, compact (24 px) / comfortable (28 px) row density, and connected/disconnected/offline indicators across tabs, sidebar, and home dashboard.
 - **Transfer queue:** default 3 concurrent slots, pause/resume/cancel/retry with backoff, partial transfer resume, Signal Amber 4 px progress bars, conflict resolution modal (overwrite, skip, rename, apply-to-all), and OS drag-in uploads.
+- **Auto-updater:** zero-telemetry GitHub Releases checker with OS/architecture-aware asset selection (`.dmg`, `-setup.exe`, `.msi`, `.zip`, `.AppImage`, `.deb`, `.tar.gz`), SHA-256 verification, and Material You update dialog (version delta hero, prerelease badge, formatted Markdown release notes, live download speed/ETA, checksum status banner, hide/retry controls, and background completion toast).
 - **Remote edit:** open selected remote files in the OS default editor, watch saves with `notify` (400 ms debounce + SHA-256 diff), and auto-re-upload on save with toast notifications.
 - **Security:** explicit TOFU modal with SHA-256 fingerprint verification for SSH host keys and TLS certificates; connection blocked on mismatch until approved; zero plaintext secrets in TOML config or logs.
 - **Theme & motion:** light, dark, and system appearance tracking, persisted row density, and persisted `reduce_motion` toggle.
@@ -48,9 +49,9 @@ Installer binaries from beta releases are currently **unsigned** (Apple Develope
 | Crate | Peran |
 | --- | --- |
 | `gravbay-core` | Trait `RemoteFs`, `RemotePath`, `RemoteEntry`, bookmark, config (`theme`, `row_density`, `reduce_motion`), `known_hosts`, parser `~/.ssh/config` |
-| `gravbay-protocols` | Backend `sftp`, `ftp`, `webdav`, dan `s3` di balik feature flag independen |
+| `gravbay-protocols` | Backend `sftp`, `ftp`, `webdav`, `s3`, dan `telegram` di balik feature flag independen |
 | `gravbay-transfer` | Antrean konkuren, aturan bentrok, backoff retry, persistensi TOML tanpa secret |
-| `gravbay-app` | UI desktop GPUI (`gpui-kit`), multi-tab, remote edit (`notify`), dan jembatan `tokio` |
+| `gravbay-app` | UI desktop GPUI (`gpui-kit`), multi-tab, remote edit (`notify`), updater GitHub Releases, dan jembatan `tokio` |
 
 ## Build & pengujian
 
@@ -68,14 +69,15 @@ docker compose -f docker/docker-compose.yml --profile m4 up -d
 cargo test -p gravbay-protocols --test docker_protocols -- --ignored
 ```
 
-Packaging beta:
+Packaging & installer lintas platform (default versi mengikuti `Cargo.toml`):
 
 ```bash
-./scripts/package-macos.sh   # macOS .app + .dmg (default: versi di Cargo.toml)
-./scripts/package-linux.sh   # Linux AppDir / AppImage (default: versi di Cargo.toml)
+./scripts/package-macos.sh              # macOS .app + .dmg (arm64 / --target x86_64-apple-darwin)
+./scripts/package-linux.sh              # Linux .AppImage (+ .deb jika cargo-deb terpasang)
+pwsh ./scripts/package-windows.ps1      # Windows .zip + -setup.exe (Inno Setup) + .msi (WiX v4)
 ```
 
-Workflow rilis lintas platform (macOS `.dmg`, Linux `.AppImage`, Windows `.zip`) tersedia di `.github/workflows/release.yml`.
+Workflow rilis lintas platform (macOS `.dmg` `arm64`/`x86_64`, Linux `.AppImage` + `.deb`, Windows `-setup.exe` + `.msi` + `.zip` untuk `x86_64`/`arm64`) tersedia di `.github/workflows/release.yml`. Signing & notarization aktif otomatis bila secret Apple/Windows dikonfigurasi.
 
 ## Benchmark
 

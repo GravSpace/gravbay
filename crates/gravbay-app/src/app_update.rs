@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyElement, Context, IntoElement};
 use gravbay_core::CoreError;
@@ -103,6 +103,7 @@ impl GravbayApp {
         render_update_modal(
             p,
             draft,
+            self.update_speed_bps,
             self.bookmarks.config.reduce_motion,
             UpdateModalCallbacks {
                 on_download: on_view(cx, |this, _, cx| this.start_update_download(cx)),
@@ -122,15 +123,13 @@ impl GravbayApp {
                         cx.notify();
                     }
                 }),
-                on_open_release_page: on_view(cx, |this, _, cx| {
+                on_open_release_page: on_view(cx, |this, _, _| {
                     let url = match this.modal.as_ref() {
                         Some(ActiveModal::Update(d)) => Some(d.info.html_url.clone()),
                         _ => None,
                     };
                     if let Some(u) = url {
                         let _ = open::that(u);
-                        this.modal = None;
-                        cx.notify();
                     }
                 }),
                 on_skip: on_view(cx, |this, _, cx| {
@@ -159,6 +158,7 @@ impl GravbayApp {
             }
             _ => return,
         };
+        self.update_speed_bps = 0;
         cx.notify();
 
         let done = Arc::new(AtomicU64::new(0));
@@ -179,6 +179,9 @@ impl GravbayApp {
 
         let rt_poll = self.runtime.handle().clone();
         cx.spawn(async move |this, cx| {
+            let mut last_rx = 0u64;
+            let mut last_tick = Instant::now();
+            let mut ema_bps = 0.0f64;
             while !handle.is_finished() {
                 let _ = rt_poll
                     .spawn(async {
@@ -187,7 +190,21 @@ impl GravbayApp {
                     .await;
                 let rx = done.load(Ordering::Relaxed);
                 let tot = total.load(Ordering::Relaxed);
+                let now = Instant::now();
+                let dt = now.duration_since(last_tick).as_secs_f64();
+                if dt > 0.0 && rx >= last_rx {
+                    let inst = (rx - last_rx) as f64 / dt;
+                    ema_bps = if ema_bps == 0.0 {
+                        inst
+                    } else {
+                        ema_bps * 0.65 + inst * 0.35
+                    };
+                }
+                last_rx = rx;
+                last_tick = now;
+                let speed = ema_bps.round() as u64;
                 let ok = this.update(cx, |app, cx| {
+                    app.update_speed_bps = speed;
                     if let Some(ActiveModal::Update(d)) = app.modal.as_mut() {
                         d.downloaded_bytes = rx;
                         if tot > 0 {
@@ -207,6 +224,7 @@ impl GravbayApp {
                 })
                 .and_then(|r| r);
             let _ = this.update(cx, |app, cx| {
+                app.update_speed_bps = 0;
                 if let Some(ActiveModal::Update(d)) = app.modal.as_mut() {
                     d.downloading = false;
                     match res {
@@ -217,6 +235,16 @@ impl GravbayApp {
                             app.show_toast(Toast::success("Update downloaded and ready"));
                         }
                         Err(err) => d.error = Some(err.to_string()),
+                    }
+                } else {
+                    match res {
+                        Ok((path, _)) => app.show_toast(Toast::success(format!(
+                            "Update downloaded: {}",
+                            path.file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("installer")
+                        ))),
+                        Err(err) => app.show_toast(Toast::error(err.to_string())),
                     }
                 }
                 cx.notify();

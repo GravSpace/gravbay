@@ -1,5 +1,7 @@
 //! Gravbay desktop application entrypoint.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod actions;
 mod app;
 mod app_actions;

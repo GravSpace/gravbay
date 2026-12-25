@@ -267,7 +267,14 @@ pub fn render_bookmark_modal(
                 .flex_shrink_0()
                 .flex()
                 .gap(px(8.0))
-                .child(dialog_btn(p, "bm-cancel", "Cancel", false, false, cb.on_cancel))
+                .child(dialog_btn(
+                    p,
+                    "bm-cancel",
+                    "Cancel",
+                    false,
+                    false,
+                    cb.on_cancel,
+                ))
                 .child(dialog_btn(p, "bm-save", "Save", true, false, cb.on_save)),
         );
     if draft.protocol == ProtocolKind::Telegram {

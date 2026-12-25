@@ -78,6 +78,7 @@ pub struct GravbayApp {
     pub(crate) tab_switch_seq: u64,
     pub(crate) available_update: Option<crate::updater::UpdateInfo>,
     pub(crate) checking_update: bool,
+    pub(crate) update_speed_bps: u64,
 }
 
 impl Drop for GravbayApp {
@@ -139,6 +140,7 @@ impl GravbayApp {
             tab_switch_seq: 0,
             available_update: None,
             checking_update: false,
+            update_speed_bps: 0,
         };
         start_transfer_poller(&app, cx);
         app.spawn_startup_update_check(cx);
@@ -383,7 +385,13 @@ impl Render for GravbayApp {
                     }),
                 },
             );
-            animate_fade_slide(div().w_full().child(panel), "transfer-drawer", 160, 8.0, reduce)
+            animate_fade_slide(
+                div().w_full().child(panel),
+                "transfer-drawer",
+                160,
+                8.0,
+                reduce,
+            )
         });
 
         let mut content_row = div()

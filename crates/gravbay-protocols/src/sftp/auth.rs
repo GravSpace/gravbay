@@ -147,10 +147,12 @@ pub async fn authenticate(
             ensure_accepted(result.success(), &bookmark.name, "SSH key rejected")
         }
         AuthMethod::SshAgent => authenticate_via_agent(session, bookmark).await,
-        AuthMethod::S3AccessKey { .. } | AuthMethod::Telegram { .. } => Err(CoreError::AuthFailed {
-            target: bookmark.name.clone(),
-            reason: "selected auth method cannot be used for SFTP".to_string(),
-        }),
+        AuthMethod::S3AccessKey { .. } | AuthMethod::Telegram { .. } => {
+            Err(CoreError::AuthFailed {
+                target: bookmark.name.clone(),
+                reason: "selected auth method cannot be used for SFTP".to_string(),
+            })
+        }
     }
 }
 

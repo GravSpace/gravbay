@@ -10,7 +10,7 @@ use gravbay_transfer::{format_eta, TransferSummary};
 
 use crate::components::UiCallback;
 use crate::icons::icon;
-use crate::motion::{animate_pulse, animate_spin_icon};
+use crate::motion::animate_spin_icon;
 use crate::theme::Palette;
 
 /// Render the clean bottom status bar inside the rounded content pane.
@@ -84,7 +84,7 @@ pub fn render_status_bar(
                 reduce_motion,
             )
         } else {
-            animate_pulse(active_dot, "status-queue-dot", true)
+            active_dot.into_any_element()
         })
         .child(transfer_label);
 
@@ -133,11 +133,7 @@ pub fn render_status_bar(
             .on_click(move |_, w, cx| on_open_update(w, cx))
             .child(icon(IconName::ArrowUp, 10.5, p.on_primary_container))
             .child(format!("Update {ver}"));
-        right = right.child(animate_pulse(
-            div().child(badge),
-            "status-update-pulse",
-            reduce_motion,
-        ));
+        right = right.child(badge);
     }
     right = right.child(toggle);
 

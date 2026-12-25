@@ -1,6 +1,6 @@
 //! Async preview loading, document conversion, syntect editor initialization, and remote save.
 
-use gpui_kit::component::input::EditorState;
+use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::{AppContext, Context, Window};
 use gravbay_core::entry::format_bytes;
 use gravbay_core::{CoreError, RemoteEntry};
@@ -10,10 +10,11 @@ use crate::preview_convert::{
     convert_office_document, convert_pdf_page, convert_thumbnail, write_preview_file,
     ConvertedPreview,
 };
-use crate::remote_edit::{download_all, upload_all};
+use crate::remote_edit::{download_all_limited, upload_all};
 use crate::state::preview::{
     classify_preview_kind, content_hash, detect_syntax_language, is_probably_text, DocumentMode,
-    PreviewContent, PreviewKind, PreviewState, MAX_TEXT_EDIT_BYTES,
+    PreviewContent, PreviewKind, PreviewState, MAX_DOC_PREVIEW_BYTES, MAX_IMAGE_PREVIEW_BYTES,
+    MAX_TEXT_EDIT_BYTES, MAX_TEXT_PREVIEW_BYTES,
 };
 use crate::state::Toast;
 
@@ -38,6 +39,8 @@ impl GravbayApp {
         }
         self.clear_preview_temp();
         self.preview_editor = None;
+        self.preview_editor_sub = None;
+        self.preview_dirty_stale = false;
         self.preview_seq = self.preview_seq.wrapping_add(1);
         let rev = self.preview_seq;
         let kind = classify_preview_kind(&entry.name, entry.size);
@@ -72,15 +75,22 @@ impl GravbayApp {
         let remote = entry.path.clone();
         let file_name = entry.name.clone();
         let file_name_req = file_name.clone();
+        let max_bytes = match kind {
+            PreviewKind::Text => MAX_TEXT_PREVIEW_BYTES,
+            PreviewKind::Image => MAX_IMAGE_PREVIEW_BYTES,
+            PreviewKind::Document(_) => MAX_DOC_PREVIEW_BYTES,
+            PreviewKind::Binary | PreviewKind::TooLarge { .. } => 0,
+        };
         cx.spawn(async move |this, cx| {
             let res = rt
                 .spawn(async move {
-                    let bytes = download_all(fs.as_ref(), &remote).await?;
+                    let bytes = download_all_limited(fs.as_ref(), &remote, Some(max_bytes)).await?;
                     let converted = match kind {
                         PreviewKind::Document(mode) => {
                             let bytes_len = bytes.len() as u64;
                             let (dir, source) = write_preview_file(rev, &file_name_req, &bytes)
                                 .map_err(|msg| CoreError::Io(std::io::Error::other(msg)))?;
+                            drop(bytes);
                             let out = match mode {
                                 DocumentMode::Pdf => convert_pdf_page(&source, &dir, 1).await,
                                 DocumentMode::TextExtract => {
@@ -88,7 +98,7 @@ impl GravbayApp {
                                 }
                                 DocumentMode::Thumbnail => convert_thumbnail(&source, &dir).await,
                             };
-                            Ok::<_, CoreError>((Some((dir, bytes_len)), Some(out), bytes))
+                            Ok::<_, CoreError>((Some((dir, bytes_len)), Some(out), Vec::new()))
                         }
                         _ => Ok((None, None, bytes)),
                     }?;
@@ -268,10 +278,13 @@ impl GravbayApp {
                     cx.notify();
                     return;
                 }
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let editable = (bytes.len() as u64) <= MAX_TEXT_EDIT_BYTES;
+                let text = match String::from_utf8(bytes) {
+                    Ok(s) => s,
+                    Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+                };
                 let language = detect_syntax_language(file_name);
                 let baseline_hash = content_hash(&text);
-                let editable = (bytes.len() as u64) <= MAX_TEXT_EDIT_BYTES;
                 self.pending_editor_text = Some((text, language));
                 if let Some(p) = self.preview.as_mut() {
                     p.content = PreviewContent::Text {
@@ -299,11 +312,19 @@ impl GravbayApp {
                 .soft_wrap(false)
                 .default_value(text)
         });
+        let sub = cx.subscribe(&editor, |this, _, ev: &InputEvent, _| {
+            if matches!(ev, InputEvent::Change) {
+                this.preview_dirty_stale = true;
+            }
+        });
         self.preview_editor = Some(editor);
+        self.preview_editor_sub = Some(sub);
+        self.preview_dirty_stale = false;
     }
 
     /// Refresh dirty flag by comparing current editor text hash against baseline.
     pub(crate) fn sync_preview_dirty(&mut self, cx: &Context<Self>) {
+        self.preview_dirty_stale = false;
         let (Some(preview), Some(editor)) = (self.preview.as_mut(), self.preview_editor.as_ref())
         else {
             return;
@@ -366,17 +387,11 @@ impl GravbayApp {
                     }
                 }
                 if res.is_ok() {
-                    if let Some(entry) = app
-                        .tabs
-                        .active_mut()
-                        .browser
-                        .entries
-                        .iter_mut()
-                        .find(|e| e.path == saved_path)
-                    {
-                        entry.size = Some(byte_len);
-                        entry.modified = Some(chrono::Utc::now());
-                    }
+                    app.tabs.active_mut().browser.update_entry_meta(
+                        &saved_path,
+                        byte_len,
+                        chrono::Utc::now(),
+                    );
                 }
                 match res {
                     Ok(()) if is_current => {
@@ -401,6 +416,8 @@ impl GravbayApp {
         self.clear_preview_temp();
         self.preview = None;
         self.preview_editor = None;
+        self.preview_editor_sub = None;
+        self.preview_dirty_stale = false;
         self.pending_editor_text = None;
         cx.notify();
     }

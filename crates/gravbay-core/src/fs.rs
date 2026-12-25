@@ -217,6 +217,13 @@ pub trait RemoteFs: Send + Sync {
         Ok(None)
     }
 
+    /// Return `false` once the underlying connection is known to be closed or dropped.
+    ///
+    /// Backends that do not track liveness default to `true`.
+    fn is_connected(&self) -> bool {
+        true
+    }
+
     /// Open a persistent writer handle, optionally resuming an S3 multipart upload.
     async fn open_write_resumable(
         &self,
@@ -226,6 +233,22 @@ pub trait RemoteFs: Send + Sync {
         _resume: Option<&MultipartResumeState>,
     ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
         self.open_write(path, offset, truncate).await
+    }
+
+    /// Open a persistent writer handle with an optional known total payload size.
+    ///
+    /// Backends such as WebDAV use `total_size` to set `Content-Length` instead of
+    /// chunked transfer encoding; Telegram uses it to plan multi-part splitting.
+    async fn open_write_sized(
+        &self,
+        path: &RemotePath,
+        offset: u64,
+        truncate: bool,
+        resume: Option<&MultipartResumeState>,
+        _total_size: Option<u64>,
+    ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
+        self.open_write_resumable(path, offset, truncate, resume)
+            .await
     }
 
     /// Abort a previously suspended multipart upload to avoid orphaned storage parts.

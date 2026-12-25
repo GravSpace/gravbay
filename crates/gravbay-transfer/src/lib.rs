@@ -6,6 +6,7 @@ pub mod conflict;
 pub mod job;
 pub mod progress;
 pub mod queue;
+mod queue_hooks;
 pub mod retry;
 pub mod state_store;
 pub mod worker;
@@ -19,7 +20,7 @@ pub use job::{
     TransferState, TransferSummary,
 };
 pub use progress::{format_eta, summarize_jobs, ThroughputTracker};
-pub use queue::{QueueSnapshot, TransferQueue};
+pub use queue::{QueueSnapshot, ReconnectFactory, TransferQueue};
 pub use retry::RetryPolicy;
 pub use state_store::{PersistedTransfer, TransferStateStore};
 pub use worker::{ControlSignal, WorkerOutcome, CHUNK_SIZE};

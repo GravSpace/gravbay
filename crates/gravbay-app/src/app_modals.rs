@@ -251,6 +251,7 @@ impl GravbayApp {
         let reduce = self.bookmarks.config.reduce_motion;
         match self.modal.as_ref()? {
             ActiveModal::BookmarkForm(draft) => self.render_bm_modal(p, draft, cx),
+            ActiveModal::TelegramLogin(draft) => self.render_tg_login_modal(p, draft, cx),
             ActiveModal::HostKeyConfirm(prompt) => Some(
                 render_host_key_modal(
                     p,

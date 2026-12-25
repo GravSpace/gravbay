@@ -21,6 +21,9 @@ use crate::retry::RetryPolicy;
 /// Streaming chunk size (256 KiB).
 pub const CHUNK_SIZE: usize = 256 * 1024;
 
+/// Maximum automatic session reconnect attempts per transfer job on transient drops.
+const MAX_RECONNECT_ATTEMPTS: u32 = 3;
+
 /// Shared pause/cancel flags checked between chunks and backoff slices.
 #[derive(Debug, Default)]
 pub struct ControlSignal {
@@ -93,6 +96,13 @@ pub trait WorkerHooks: Send {
 
     /// Persist or clear S3 multipart resume metadata for the current upload job.
     fn on_multipart_state(&mut self, _state: Option<MultipartResumeState>) {}
+
+    /// Request a fresh [`RemoteFs`] session after a transient disconnect.
+    ///
+    /// Returns `None` when no reconnect factory is configured.
+    fn request_reconnect(&mut self) -> Option<oneshot::Receiver<Option<Arc<dyn RemoteFs>>>> {
+        None
+    }
 }
 
 /// Resolved destination target plus whether existing content should be truncated.
@@ -137,7 +147,9 @@ pub async fn run_job(
         }
     }
 
+    let mut fs = fs;
     let mut attempt: u32 = job.attempts;
+    let mut reconnects: u32 = 0;
     let mut resume_state = job.multipart_resume.clone();
     if let Some(st) = &resume_state {
         offset = st.completed_bytes();
@@ -185,6 +197,14 @@ pub async fn run_job(
                 hooks.on_retry(attempt);
                 if let Some(stopped) = sleep_interruptible(delay, &signal, offset).await {
                     return stopped;
+                }
+                if reconnects < MAX_RECONNECT_ATTEMPTS {
+                    if let Some(rx) = hooks.request_reconnect() {
+                        reconnects = reconnects.saturating_add(1);
+                        if let Ok(Some(fresh)) = rx.await {
+                            fs = fresh;
+                        }
+                    }
                 }
             }
         }
@@ -304,11 +324,12 @@ async fn transfer_upload(
         file.seek(SeekFrom::Start(*ctx.offset)).await?;
     }
     let mut writer = fs
-        .open_write_resumable(
+        .open_write_sized(
             ctx.remote_path,
             *ctx.offset,
             ctx.truncate,
             ctx.resume_state.as_ref(),
+            Some(total),
         )
         .await?;
     if total == 0 {

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crate::job::{TransferJob, TransferState, TransferSummary};
 
 const DEFAULT_WINDOW: Duration = Duration::from_secs(5);
+const BUCKET_WINDOW: Duration = Duration::from_millis(100);
 
 /// Estimates transfer speed (bytes/sec) over a short sliding time window.
 #[derive(Debug, Clone)]
@@ -30,9 +31,16 @@ impl ThroughputTracker {
         }
     }
 
-    /// Record `delta_bytes` transferred at `now`.
+    /// Record `delta_bytes` transferred at `now`, coalescing within `BUCKET_WINDOW`.
     pub fn record(&mut self, delta_bytes: u64, now: Instant) {
         if delta_bytes > 0 {
+            if let Some((last_ts, last_bytes)) = self.samples.back_mut() {
+                if now.saturating_duration_since(*last_ts) < BUCKET_WINDOW {
+                    *last_bytes = last_bytes.saturating_add(delta_bytes);
+                    self.prune(now);
+                    return;
+                }
+            }
             self.samples.push_back((now, delta_bytes));
         }
         self.prune(now);
@@ -145,6 +153,17 @@ mod tests {
         tracker.record(1024, start + Duration::from_secs(2));
         assert_eq!(tracker.bytes_per_sec(start + Duration::from_secs(2)), 1024);
         assert_eq!(tracker.bytes_per_sec(start + Duration::from_secs(7)), 0);
+    }
+
+    #[test]
+    fn coalesces_samples_within_bucket_window() {
+        let mut tracker = ThroughputTracker::new(Duration::from_secs(5));
+        let start = Instant::now();
+        for i in 0..50 {
+            tracker.record(100, start + Duration::from_millis(i));
+        }
+        assert_eq!(tracker.samples.len(), 1);
+        assert_eq!(tracker.bytes_per_sec(start + Duration::from_secs(1)), 5000);
     }
 
     #[test]

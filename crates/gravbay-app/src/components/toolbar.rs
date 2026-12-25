@@ -11,7 +11,6 @@ use gpui_kit::{
 use crate::components::chrome_ui::m3_tooltip;
 use crate::components::UiCallback;
 use crate::icons::icon;
-use crate::motion::animate_pulse;
 use crate::theme::Palette;
 
 /// Props controlling enabled and active states inside the file action toolbar.
@@ -27,7 +26,6 @@ pub struct ToolbarProps {
     pub tree_view: bool,
     pub queue_open: bool,
     pub active_transfers: usize,
-    pub reduce_motion: bool,
 }
 
 /// Callbacks wired from the root view into the content action toolbar.
@@ -280,18 +278,15 @@ pub fn render_toolbar(p: Palette, props: ToolbarProps, cb: ToolbarCallbacks) -> 
                     cb.on_toggle_queue,
                 ))
                 .child(if props.active_transfers > 0 {
-                    animate_pulse(
-                        div()
-                            .absolute()
-                            .top(px(4.0))
-                            .right(px(4.0))
-                            .w(px(6.0))
-                            .h(px(6.0))
-                            .rounded(px(3.0))
-                            .bg(p.signal_amber),
-                        "op-queue-pulse",
-                        props.reduce_motion,
-                    )
+                    div()
+                        .absolute()
+                        .top(px(4.0))
+                        .right(px(4.0))
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded(px(3.0))
+                        .bg(p.signal_amber)
+                        .into_any_element()
                 } else {
                     div().into_any_element()
                 }),

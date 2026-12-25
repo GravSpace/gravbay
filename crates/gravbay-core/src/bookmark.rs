@@ -18,6 +18,8 @@ pub enum ProtocolKind {
     WebDav,
     /// Amazon S3 or S3-compatible storage (`aws-sdk-s3`).
     S3,
+    /// Telegram MTProto personal cloud storage (private channel or Saved Messages).
+    Telegram,
 }
 
 impl ProtocolKind {
@@ -27,7 +29,7 @@ impl ProtocolKind {
         match self {
             Self::Sftp => 22,
             Self::Ftp | Self::Ftps => 21,
-            Self::WebDav | Self::S3 => 443,
+            Self::WebDav | Self::S3 | Self::Telegram => 443,
         }
     }
 
@@ -40,6 +42,7 @@ impl ProtocolKind {
             Self::Ftps => "FTPS",
             Self::WebDav => "WebDAV",
             Self::S3 => "S3",
+            Self::Telegram => "Telegram",
         }
     }
 }
@@ -64,6 +67,14 @@ pub enum AuthMethod {
     S3AccessKey {
         /// Public access key identifier.
         access_key_id: String,
+    },
+    /// Telegram MTProto user credentials (`api_hash` lives in OS keychain).
+    Telegram {
+        /// Telegram application `api_id` from `my.telegram.org`.
+        api_id: i32,
+        /// Optional target channel ID (`None` auto-creates/uses private `"Gravbay Drive"` channel).
+        #[serde(default)]
+        chat_id: Option<i64>,
     },
 }
 
@@ -145,7 +156,11 @@ impl Bookmark {
             Some(v) => v,
             None => matches!(
                 self.protocol,
-                ProtocolKind::Sftp | ProtocolKind::Ftps | ProtocolKind::WebDav | ProtocolKind::S3
+                ProtocolKind::Sftp
+                    | ProtocolKind::Ftps
+                    | ProtocolKind::WebDav
+                    | ProtocolKind::S3
+                    | ProtocolKind::Telegram
             ),
         }
     }
@@ -225,5 +240,25 @@ type = "password"
             AuthMethod::Password,
         );
         assert!(ftps.tls_enabled());
+    }
+
+    #[test]
+    fn telegram_bookmark_roundtrip() {
+        let bm = Bookmark::new(
+            "tg1",
+            "My Telegram Drive",
+            ProtocolKind::Telegram,
+            "telegram.org",
+            "",
+            AuthMethod::Telegram {
+                api_id: 12345,
+                chat_id: Some(-100999),
+            },
+        );
+        assert!(bm.tls_enabled());
+        assert_eq!(bm.keychain_key(), "telegram:tg1");
+        let raw = toml::to_string(&bm).expect("serialize telegram bookmark");
+        let parsed: Bookmark = toml::from_str(&raw).expect("deserialize telegram bookmark");
+        assert_eq!(parsed, bm);
     }
 }

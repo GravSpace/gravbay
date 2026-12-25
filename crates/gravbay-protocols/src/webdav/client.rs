@@ -1,10 +1,12 @@
 //! WebDAV `RemoteFs` implementation using `reqwest` (rustls) and `quick-xml`.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use futures_util::stream;
 use gravbay_core::{
-    Bookmark, CoreError, CoreResult, FsCapabilities, Permissions, RemoteEntry, RemoteFs,
-    RemotePath, RemoteReader, RemoteWriter, SecretString,
+    Bookmark, CoreError, CoreResult, FsCapabilities, MultipartResumeState, Permissions,
+    RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, RANGE};
 use reqwest::{Body, Client, Method, StatusCode};
@@ -12,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::propfind::{encode_path, parse_multistatus};
+use super::reader::WebDavReader;
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
@@ -21,6 +24,28 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
     <d:getlastmodified/>
   </d:prop>
 </d:propfind>"#;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+const H2_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
+const H2_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn build_http_client() -> CoreResult<Client> {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .tcp_keepalive(TCP_KEEPALIVE)
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+        .http2_keep_alive_interval(H2_KEEPALIVE_INTERVAL)
+        .http2_keep_alive_timeout(H2_KEEPALIVE_TIMEOUT)
+        .http2_keep_alive_while_idle(true)
+        .build()
+        .map_err(|err| CoreError::Connection {
+            message: format!("failed to initialize HTTP client: {err}"),
+        })
+}
 
 /// Async WebDAV client over HTTPS (or HTTP when `use_tls == Some(false)`).
 pub struct WebDavClient {
@@ -32,11 +57,7 @@ pub struct WebDavClient {
 impl WebDavClient {
     /// Build a WebDAV client from bookmark settings and verify connectivity via `PROPFIND`.
     pub async fn connect(bookmark: &Bookmark, secret: Option<&SecretString>) -> CoreResult<Self> {
-        let http = Client::builder()
-            .build()
-            .map_err(|err| CoreError::Connection {
-                message: format!("failed to initialize HTTP client: {err}"),
-            })?;
+        let http = build_http_client()?;
         let scheme = if bookmark.tls_enabled() {
             "https"
         } else {
@@ -75,6 +96,35 @@ impl WebDavClient {
             Some(val) => req.header(AUTHORIZATION, val),
             None => req,
         }
+    }
+
+    async fn send_propfind(
+        &self,
+        path: &RemotePath,
+        depth: &'static str,
+    ) -> CoreResult<reqwest::Response> {
+        let method = Method::from_bytes(b"PROPFIND").map_err(bad_method)?;
+        let url = self.url_for(path);
+        for attempt in 0..2 {
+            let res = self
+                .request(method.clone(), url.clone())
+                .header("Depth", depth)
+                .header("Content-Type", "application/xml; charset=utf-8")
+                .body(PROPFIND_BODY)
+                .send()
+                .await;
+            match res {
+                Ok(resp) => {
+                    check_status(path.as_str(), resp.status())?;
+                    return Ok(resp);
+                }
+                Err(err) if attempt == 0 && is_stale_socket_err(&err) => continue,
+                Err(err) => return Err(map_reqwest_err(err)),
+            }
+        }
+        Err(CoreError::Connection {
+            message: format!("WebDAV PROPFIND failed for {}", path.as_str()),
+        })
     }
 }
 
@@ -135,35 +185,13 @@ impl RemoteFs for WebDavClient {
     }
 
     async fn list(&self, path: &RemotePath) -> CoreResult<Vec<RemoteEntry>> {
-        let resp = self
-            .request(
-                Method::from_bytes(b"PROPFIND").map_err(bad_method)?,
-                self.url_for(path),
-            )
-            .header("Depth", "1")
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .body(PROPFIND_BODY)
-            .send()
-            .await
-            .map_err(map_reqwest_err)?;
-        check_status(path.as_str(), resp.status())?;
+        let resp = self.send_propfind(path, "1").await?;
         let xml = resp.text().await.map_err(map_reqwest_err)?;
         parse_multistatus(&xml, Some(path))
     }
 
     async fn stat(&self, path: &RemotePath) -> CoreResult<RemoteEntry> {
-        let resp = self
-            .request(
-                Method::from_bytes(b"PROPFIND").map_err(bad_method)?,
-                self.url_for(path),
-            )
-            .header("Depth", "0")
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .body(PROPFIND_BODY)
-            .send()
-            .await
-            .map_err(map_reqwest_err)?;
-        check_status(path.as_str(), resp.status())?;
+        let resp = self.send_propfind(path, "0").await?;
         let xml = resp.text().await.map_err(map_reqwest_err)?;
         parse_multistatus(&xml, None)?
             .into_iter()
@@ -278,17 +306,31 @@ impl RemoteFs for WebDavClient {
 
     async fn open_read(
         &self,
-        _path: &RemotePath,
-        _offset: u64,
+        path: &RemotePath,
+        offset: u64,
     ) -> CoreResult<Option<Box<dyn RemoteReader>>> {
-        Ok(None)
+        let req = self.request(Method::GET, self.url_for(path));
+        let reader = WebDavReader::open(path.as_str(), req, offset).await?;
+        Ok(Some(Box::new(reader)))
     }
 
     async fn open_write(
         &self,
         path: &RemotePath,
         offset: u64,
+        truncate: bool,
+    ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
+        self.open_write_sized(path, offset, truncate, None, None)
+            .await
+    }
+
+    async fn open_write_sized(
+        &self,
+        path: &RemotePath,
+        offset: u64,
         _truncate: bool,
+        _resume: Option<&MultipartResumeState>,
+        total_size: Option<u64>,
     ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
         if offset > 0 {
             return Err(CoreError::Unsupported {
@@ -300,9 +342,12 @@ impl RemoteFs for WebDavClient {
         let body_stream = stream::unfold(rx, |mut rx| async {
             rx.recv().await.map(|item| (item, rx))
         });
-        let req = self
+        let mut req = self
             .request(Method::PUT, self.url_for(path))
             .body(Body::wrap_stream(body_stream));
+        if let Some(len) = total_size {
+            req = req.header(CONTENT_LENGTH, len);
+        }
         let path_str = path.as_str().to_string();
         let path_err = path_str.clone();
         let task = tokio::spawn(async move {
@@ -327,7 +372,11 @@ fn bad_method(err: impl std::fmt::Display) -> CoreError {
     }
 }
 
-fn map_reqwest_err(err: reqwest::Error) -> CoreError {
+fn is_stale_socket_err(err: &reqwest::Error) -> bool {
+    err.is_request() || err.is_connect() || err.is_body()
+}
+
+pub(super) fn map_reqwest_err(err: reqwest::Error) -> CoreError {
     if err.is_timeout() {
         return CoreError::Timeout {
             operation: "WebDAV request".to_string(),
@@ -338,7 +387,7 @@ fn map_reqwest_err(err: reqwest::Error) -> CoreError {
     }
 }
 
-fn check_status(path: &str, status: StatusCode) -> CoreResult<()> {
+pub(super) fn check_status(path: &str, status: StatusCode) -> CoreResult<()> {
     if status.is_success() {
         return Ok(());
     }
@@ -353,8 +402,63 @@ fn check_status(path: &str, status: StatusCode) -> CoreResult<()> {
         StatusCode::FORBIDDEN => Err(CoreError::PermissionDenied {
             path: path.to_string(),
         }),
-        other => Err(CoreError::Connection {
-            message: format!("WebDAV HTTP {other} for {path}"),
+        StatusCode::REQUEST_TIMEOUT
+        | StatusCode::TOO_MANY_REQUESTS
+        | StatusCode::BAD_GATEWAY
+        | StatusCode::SERVICE_UNAVAILABLE
+        | StatusCode::GATEWAY_TIMEOUT => Err(CoreError::Connection {
+            message: format!("WebDAV HTTP {status} for {path}"),
         }),
+        other => Err(CoreError::RemoteRejected {
+            status: other.as_u16(),
+            path: path.to_string(),
+            message: other
+                .canonical_reason()
+                .unwrap_or("request rejected")
+                .to_string(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::StatusCode;
+
+    use super::{build_http_client, check_status};
+
+    #[test]
+    fn http_client_builds_with_keepalives_and_timeouts() {
+        assert!(build_http_client().is_ok());
+    }
+
+    #[test]
+    fn classifies_transient_vs_permanent_http_statuses() {
+        let retryable = [
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::GATEWAY_TIMEOUT,
+        ];
+        for s in retryable {
+            let Err(err) = check_status("/a", s) else {
+                panic!("expected {s} to fail");
+            };
+            assert!(err.is_transient(), "expected {s} to be transient");
+        }
+        let permanent = [
+            StatusCode::BAD_REQUEST,
+            StatusCode::METHOD_NOT_ALLOWED,
+            StatusCode::CONFLICT,
+            StatusCode::LENGTH_REQUIRED,
+            StatusCode::PRECONDITION_FAILED,
+            StatusCode::LOCKED,
+        ];
+        for s in permanent {
+            let Err(err) = check_status("/a", s) else {
+                panic!("expected {s} to fail");
+            };
+            assert!(!err.is_transient(), "expected {s} to be permanent");
+        }
     }
 }

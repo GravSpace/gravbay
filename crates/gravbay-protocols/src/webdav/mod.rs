@@ -2,5 +2,6 @@
 
 mod client;
 mod propfind;
+mod reader;
 
 pub use client::WebDavClient;

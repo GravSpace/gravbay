@@ -4,7 +4,11 @@ set -euo pipefail
 # Assemble a Linux AppDir (and AppImage if appimagetool is installed).
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-0.1.0-beta.1}"
+VERSION="${1:-$(awk -F'"' '/^\[workspace\.package\]/{s=1;next} /^\[/{s=0} s && /^version[[:space:]]*=/{print $2; exit}' "${ROOT_DIR}/Cargo.toml")}"
+if [ -z "${VERSION}" ]; then
+  echo "Failed to read [workspace.package] version from ${ROOT_DIR}/Cargo.toml" >&2
+  exit 1
+fi
 OUT_DIR="${ROOT_DIR}/dist"
 APPDIR="${OUT_DIR}/gravbay.AppDir"
 ARCH="$(uname -m)"

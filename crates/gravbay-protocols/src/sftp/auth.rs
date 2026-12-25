@@ -1,12 +1,13 @@
 //! SSH host key verification (TOFU) and authentication helpers for SFTP.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gravbay_core::{
     format_sha256_fingerprint, AuthMethod, Bookmark, CoreError, CoreResult, HostKeyStatus,
     HostKeyStore, SecretString,
 };
-use russh::client::{self, Handle};
+use russh::client::{self, DisconnectReason, Handle};
 use russh::keys::{load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::sync::Mutex;
 
@@ -16,6 +17,7 @@ pub struct SftpHandler {
     port: u16,
     host_keys: Arc<Mutex<HostKeyStore>>,
     last_host_key_error: Arc<Mutex<Option<CoreError>>>,
+    alive: Arc<AtomicBool>,
 }
 
 impl SftpHandler {
@@ -26,12 +28,14 @@ impl SftpHandler {
         port: u16,
         host_keys: Arc<Mutex<HostKeyStore>>,
         last_host_key_error: Arc<Mutex<Option<CoreError>>>,
+        alive: Arc<AtomicBool>,
     ) -> Self {
         Self {
             host,
             port,
             host_keys,
             last_host_key_error,
+            alive,
         }
     }
 }
@@ -69,6 +73,17 @@ impl client::Handler for SftpHandler {
                 });
                 Ok(false)
             }
+        }
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        self.alive.store(false, Ordering::Release);
+        match reason {
+            DisconnectReason::ReceivedDisconnect(_) => Ok(()),
+            DisconnectReason::Error(err) => Err(err),
         }
     }
 }
@@ -132,9 +147,9 @@ pub async fn authenticate(
             ensure_accepted(result.success(), &bookmark.name, "SSH key rejected")
         }
         AuthMethod::SshAgent => authenticate_via_agent(session, bookmark).await,
-        AuthMethod::S3AccessKey { .. } => Err(CoreError::AuthFailed {
+        AuthMethod::S3AccessKey { .. } | AuthMethod::Telegram { .. } => Err(CoreError::AuthFailed {
             target: bookmark.name.clone(),
-            reason: "S3 access key cannot be used for SFTP".to_string(),
+            reason: "selected auth method cannot be used for SFTP".to_string(),
         }),
     }
 }

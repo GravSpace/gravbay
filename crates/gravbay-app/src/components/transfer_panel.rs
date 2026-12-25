@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    div, px, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled,
+    div, px, uniform_list, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled,
 };
 use gravbay_core::entry::format_bytes;
 use gravbay_transfer::{
@@ -14,8 +14,9 @@ use gravbay_transfer::{
 
 use crate::components::{ArgCallback, UiCallback};
 use crate::icons::icon;
-use crate::motion::{animate_bob, animate_fade_slide, animate_pulse, animate_spin_icon};
 use crate::theme::Palette;
+
+const ROW_HEIGHT: f32 = 44.0;
 
 /// Actions emitted by rows and header controls inside the transfer queue panel.
 pub struct TransferPanelCallbacks {
@@ -31,7 +32,7 @@ pub struct TransferPanelCallbacks {
 pub fn render_transfer_panel(
     p: Palette,
     snapshot: &QueueSnapshot,
-    reduce_motion: bool,
+    _reduce_motion: bool,
     cb: TransferPanelCallbacks,
 ) -> impl IntoElement {
     let summary = &snapshot.summary;
@@ -103,8 +104,6 @@ pub fn render_transfer_panel(
             summary.progress(),
             p.signal_amber,
             false,
-            "tr-sum-bar",
-            reduce_motion,
         ));
     }
 
@@ -125,33 +124,40 @@ pub fn render_transfer_panel(
     let on_resume = Rc::new(cb.on_resume);
     let on_retry = Rc::new(cb.on_retry);
     let on_cancel = Rc::new(cb.on_cancel);
+    let jobs = Rc::new(snapshot.jobs.clone());
+    let count = jobs.len();
 
-    let mut list = div()
+    let list = div()
         .id("tr-scroll")
         .flex_1()
         .min_h(px(0.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col();
-
-    for job in snapshot.jobs.iter().rev() {
-        list = list.child(render_job_row(
-            p,
-            job,
-            reduce_motion,
-            on_pause.clone(),
-            on_resume.clone(),
-            on_retry.clone(),
-            on_cancel.clone(),
-        ));
-    }
+        .w_full()
+        .child(
+            uniform_list("gravbay-transfer-list", count, move |range, _, _| {
+                range
+                    .map(|idx| {
+                        // Show newest jobs first without reversing the backing Vec.
+                        let job = &jobs[count - 1 - idx];
+                        render_job_row(
+                            p,
+                            job,
+                            on_pause.clone(),
+                            on_resume.clone(),
+                            on_retry.clone(),
+                            on_cancel.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .w_full()
+            .h_full(),
+        );
     panel.child(list)
 }
 
 fn render_job_row(
     p: Palette,
     job: &TransferJob,
-    reduce_motion: bool,
     on_pause: Rc<ArgCallback<TransferId>>,
     on_resume: Rc<ArgCallback<TransferId>>,
     on_retry: Rc<ArgCallback<TransferId>>,
@@ -246,7 +252,7 @@ fn render_job_row(
         TransferState::Completed | TransferState::Skipped => {}
     }
 
-    let dir_badge = div()
+    let dir_el = div()
         .w(px(16.0))
         .h(px(16.0))
         .flex()
@@ -261,50 +267,23 @@ fn render_job_row(
                 p.text_secondary
             },
         ));
-    let dir_el = if is_running {
-        animate_bob(
-            dir_badge,
-            SharedString::from(format!("job-bob-{}", id.0)),
-            is_upload,
-            reduce_motion,
-        )
-    } else {
-        dir_badge.into_any_element()
-    };
-    let status_el = if is_running && job.bytes_per_sec == 0 {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .text_size(px(11.0))
-            .text_color(p.signal_amber)
-            .child(animate_spin_icon(
-                IconName::LoaderCircle,
-                11.0,
-                p.signal_amber,
-                SharedString::from(format!("job-spin-{}", id.0)),
-                reduce_motion,
-            ))
-            .child(status_text)
-            .into_any_element()
-    } else {
-        div()
-            .max_w(px(220.0))
-            .text_size(px(11.0))
-            .text_color(match job.state {
-                TransferState::Failed { .. } => p.status_error,
-                TransferState::Completed => p.status_success,
-                _ => p.text_secondary,
-            })
-            .truncate()
-            .child(status_text)
-            .into_any_element()
-    };
-    let row = div()
+    let status_el = div()
+        .max_w(px(220.0))
+        .text_size(px(11.0))
+        .text_color(match job.state {
+            TransferState::Failed { .. } => p.status_error,
+            TransferState::Completed => p.status_success,
+            TransferState::Running => p.signal_amber,
+            _ => p.text_secondary,
+        })
+        .truncate()
+        .child(status_text);
+    div()
+        .h(px(ROW_HEIGHT))
         .px(px(12.0))
-        .py(px(6.0))
         .flex()
         .flex_col()
+        .justify_center()
         .gap(px(4.0))
         .border_b_1()
         .border_color(p.border)
@@ -351,16 +330,7 @@ fn render_job_row(
             job.progress(),
             bar_color,
             is_running && job.total_bytes == 0,
-            SharedString::from(format!("job-bar-{}", id.0)),
-            reduce_motion,
-        ));
-    animate_fade_slide(
-        div().child(row),
-        SharedString::from(format!("job-enter-{}", id.0)),
-        170,
-        6.0,
-        reduce_motion,
-    )
+        ))
 }
 
 fn progress_bar(
@@ -368,8 +338,6 @@ fn progress_bar(
     fraction: f32,
     color: gpui_kit::Rgba,
     indeterminate: bool,
-    id: impl Into<gpui_kit::ElementId>,
-    reduce_motion: bool,
 ) -> impl IntoElement {
     let pct = if indeterminate {
         42.0
@@ -381,18 +349,13 @@ fn progress_bar(
         .w(gpui_kit::relative(pct / 100.0))
         .rounded(px(2.0))
         .bg(color);
-    let inner = if indeterminate {
-        animate_pulse(fill, id, reduce_motion)
-    } else {
-        fill.into_any_element()
-    };
     div()
         .w_full()
         .h(px(4.0))
         .rounded(px(2.0))
         .bg(p.bg_hover)
         .overflow_hidden()
-        .child(inner)
+        .child(fill)
 }
 
 fn small_btn(

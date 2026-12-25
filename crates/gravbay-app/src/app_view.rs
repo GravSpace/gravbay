@@ -138,9 +138,7 @@ impl GravbayApp {
                     let tab = this.tabs.active_mut();
                     tab.fs = None;
                     tab.bookmark = None;
-                    tab.browser.entries.clear();
-                    tab.browser.visible_indices.clear();
-                    tab.browser.selected_index = None;
+                    tab.browser.clear();
                     tab.status_text = "Ready".to_string();
                     this.close_preview(cx);
                 }),
@@ -284,7 +282,6 @@ impl GravbayApp {
                 tree_view: tab.view_mode == BrowserViewMode::Tree,
                 queue_open: self.transfer_panel_open,
                 active_transfers: self.transfer_snapshot.summary.active_count,
-                reduce_motion: self.bookmarks.config.reduce_motion,
             },
             ToolbarCallbacks {
                 on_new_folder: on_view(cx, |this, w, cx| {
@@ -373,21 +370,26 @@ impl GravbayApp {
         )
     }
 
-    pub(crate) fn build_file_list(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = self.tabs.active();
+    pub(crate) fn build_file_list(
+        &mut self,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let row_height = match self.bookmarks.config.row_density {
             gravbay_core::RowDensity::Compact => 28.0,
             gravbay_core::RowDensity::Comfortable => 36.0,
         };
-        let perm_mode = tab_perm_mode(tab.fs.as_deref());
         let has_clipboard = self.clipboard.is_some();
         let reduce_motion = self.bookmarks.config.reduce_motion;
         let preview_open = self.preview.is_some();
         let preview_expanded = self.preview.as_ref().is_some_and(|pv| pv.expanded);
         let weak = weak_app(cx);
+        let tab = self.tabs.active_mut();
+        let perm_mode = tab_perm_mode(tab.fs.as_deref());
         if tab.fs.is_some() && tab.view_mode == BrowserViewMode::Tree {
-            let rows = tab.tree.flatten_visible(
+            let rows = tab.tree.flatten_visible_cached(
                 &tab.browser.entries,
+                tab.browser.entries_rev,
                 tab.browser.show_hidden,
                 &tab.browser.filter,
             );

@@ -17,6 +17,7 @@ mod app_ops;
 mod app_preview;
 mod app_settings;
 mod app_tabs;
+mod app_telegram_auth;
 mod app_transfers;
 mod app_update;
 mod app_view;
@@ -26,6 +27,7 @@ mod keyring_store;
 mod motion;
 mod ops;
 mod preview_convert;
+mod reconnect;
 mod remote_edit;
 mod runtime;
 mod state;
@@ -69,15 +71,50 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-const UPSTREAM_FONT_PROBE: &str = "gpui-kit-font-that-is-not-installed";
+const UPSTREAM_FONT_PROBE: &[u8] = b"gpui-kit-font-that-is-not-installed";
+const FILTER_STACK_CAP: usize = 512;
 
-/// Buffers a single tracing event and drops only `gpui-component`'s intentional
-/// startup missing-font sentinel probe, keeping every real font warning visible.
-struct FilteredStderr(Vec<u8>);
+/// Buffers a single tracing event on the stack and drops only `gpui-component`'s
+/// intentional startup missing-font sentinel probe, avoiding heap allocation per event.
+struct FilteredStderr {
+    buf: [u8; FILTER_STACK_CAP],
+    len: usize,
+    passthru: bool,
+}
+
+impl FilteredStderr {
+    const fn new() -> Self {
+        Self {
+            buf: [0; FILTER_STACK_CAP],
+            len: 0,
+            passthru: false,
+        }
+    }
+
+    fn contains_probe(bytes: &[u8]) -> bool {
+        bytes
+            .windows(UPSTREAM_FONT_PROBE.len())
+            .any(|w| w == UPSTREAM_FONT_PROBE)
+    }
+}
 
 impl std::io::Write for FilteredStderr {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.extend_from_slice(buf);
+        if self.passthru {
+            return std::io::stderr().write(buf);
+        }
+        if self.len + buf.len() <= FILTER_STACK_CAP {
+            self.buf[self.len..self.len + buf.len()].copy_from_slice(buf);
+            self.len += buf.len();
+            return Ok(buf.len());
+        }
+        self.passthru = true;
+        let mut stderr = std::io::stderr();
+        if self.len > 0 {
+            stderr.write_all(&self.buf[..self.len])?;
+            self.len = 0;
+        }
+        stderr.write_all(buf)?;
         Ok(buf.len())
     }
 
@@ -88,13 +125,14 @@ impl std::io::Write for FilteredStderr {
 
 impl Drop for FilteredStderr {
     fn drop(&mut self) {
-        if self.0.is_empty() {
+        if self.passthru || self.len == 0 {
             return;
         }
-        if String::from_utf8_lossy(&self.0).contains(UPSTREAM_FONT_PROBE) {
+        let slice = &self.buf[..self.len];
+        if Self::contains_probe(slice) {
             return;
         }
-        let _ = std::io::Write::write_all(&mut std::io::stderr(), &self.0);
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), slice);
     }
 }
 
@@ -104,6 +142,6 @@ fn init_local_logging() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
-        .with_writer(|| FilteredStderr(Vec::new()))
+        .with_writer(FilteredStderr::new)
         .try_init();
 }

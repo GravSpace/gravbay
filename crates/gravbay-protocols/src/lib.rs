@@ -1,6 +1,6 @@
 //! Protocol implementations behind Cargo feature flags.
 //!
-//! Supported features: `sftp`, `ftp` (FTP + FTPS), `webdav`, and `s3` (`aws-sdk-s3`).
+//! Supported features: `sftp`, `ftp` (FTP + FTPS), `webdav`, `s3` (`aws-sdk-s3`), and `telegram`.
 
 #![deny(missing_docs)]
 
@@ -21,6 +21,9 @@ pub mod webdav;
 
 #[cfg(feature = "s3")]
 pub mod s3;
+
+#[cfg(feature = "telegram")]
+pub mod telegram;
 
 /// Connect to a remote bookmark using the matching protocol backend.
 pub async fn connect(
@@ -47,6 +50,11 @@ pub async fn connect(
         #[cfg(feature = "s3")]
         ProtocolKind::S3 => {
             let client = s3::S3Client::connect(bookmark, secret).await?;
+            Ok(Arc::new(client))
+        }
+        #[cfg(feature = "telegram")]
+        ProtocolKind::Telegram => {
+            let client = telegram::TelegramClient::connect(bookmark, secret).await?;
             Ok(Arc::new(client))
         }
         #[allow(unreachable_patterns)]

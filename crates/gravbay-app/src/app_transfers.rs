@@ -12,7 +12,8 @@ use crate::app::GravbayApp;
 use crate::app_ops::spawn_list_dir;
 use crate::state::{ActiveModal, Toast};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(120);
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1000);
 
 /// One resolved upload item paired with any directories that should exist first.
 struct UploadItem {
@@ -24,61 +25,73 @@ struct UploadItem {
 pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayApp>) {
     let rt = app.runtime.handle().clone();
     let queue = app.transfer_queue.clone();
-    cx.spawn(async move |this, cx| {
-        let mut last_completed_uploads: usize = 0;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Option<(u64, gravbay_transfer::QueueSnapshot)>>(1);
+    let active_flag = Arc::new(std::sync::atomic::AtomicBool::new(
+        app.transfer_snapshot.summary.active_count > 0
+            || app.transfer_snapshot.summary.queued_count > 0,
+    ));
+    let active_bg = Arc::clone(&active_flag);
+    let queue_bg = queue.clone();
+    let rt_bg = rt.clone();
+    rt.spawn(async move {
+        let mut last_rev: u64 = u64::MAX;
         let mut tick: u32 = 0;
         loop {
-            let _ = rt
-                .spawn(async {
-                    tokio::time::sleep(POLL_INTERVAL).await;
-                })
-                .await;
+            let interval = if active_bg.load(std::sync::atomic::Ordering::Relaxed) {
+                ACTIVE_POLL_INTERVAL
+            } else {
+                IDLE_POLL_INTERVAL
+            };
+            tokio::time::sleep(interval).await;
             tick = tick.wrapping_add(1);
-            let snap = queue.snapshot();
-            if tick.is_multiple_of(8) {
-                queue.persist_if_dirty();
+            if tick.is_multiple_of(5) {
+                let q = queue_bg.clone();
+                let _ = rt_bg.spawn_blocking(move || q.persist_if_dirty()).await;
             }
-            let completed_uploads = snap
-                .jobs
-                .iter()
-                .filter(|j| j.direction == Direction::Upload && j.state == TransferState::Completed)
-                .count();
+            let next = queue_bg.snapshot_if_changed(last_rev);
+            if let Some((rev, _)) = &next {
+                last_rev = *rev;
+            }
+            if tx.send(next).await.is_err() {
+                break;
+            }
+        }
+    });
+    cx.spawn(async move |this, cx| {
+        let mut last_completed_uploads: usize = 0;
+        while let Some(maybe_snap) = rx.recv().await {
             let updated = this.update(cx, |app, cx| {
-                let prev_active = app.transfer_snapshot.summary.active_count;
-                let prev_queued = app.transfer_snapshot.summary.queued_count;
-                let prev_len = app.transfer_snapshot.jobs.len();
-                let prev_bytes = app.transfer_snapshot.summary.transferred_bytes;
-                let prev_failed = app.transfer_snapshot.summary.failed_count;
-                let prev_conflict = app
-                    .transfer_snapshot
-                    .pending_conflict
-                    .as_ref()
-                    .map(|c| c.job_id);
-                let new_conflict = snap.pending_conflict.as_ref().map(|c| c.job_id);
+                let mut changed = false;
+                if let Some((_, snap)) = maybe_snap {
+                    let is_busy =
+                        snap.summary.active_count > 0 || snap.summary.queued_count > 0;
+                    active_flag.store(is_busy, std::sync::atomic::Ordering::Relaxed);
+                    let completed_uploads = snap
+                        .jobs
+                        .iter()
+                        .filter(|j| {
+                            j.direction == Direction::Upload && j.state == TransferState::Completed
+                        })
+                        .count();
+                    let pending_conflict = snap.pending_conflict.clone();
+                    app.transfer_snapshot = snap;
+                    changed = true;
 
-                let changed = prev_active != snap.summary.active_count
-                    || prev_queued != snap.summary.queued_count
-                    || prev_len != snap.jobs.len()
-                    || prev_bytes != snap.summary.transferred_bytes
-                    || prev_failed != snap.summary.failed_count
-                    || prev_conflict != new_conflict
-                    || prev_active > 0;
-
-                app.transfer_snapshot = snap.clone();
-
-                if let Some(conflict) = snap.pending_conflict {
-                    if app.modal.is_none() {
-                        app.conflict_apply_all = false;
-                        app.modal = Some(ActiveModal::Conflict(conflict));
-                        cx.notify();
+                    if let Some(conflict) = pending_conflict {
+                        if app.modal.is_none() {
+                            app.conflict_apply_all = false;
+                            app.modal = Some(ActiveModal::Conflict(conflict));
+                        }
                     }
-                }
-                if completed_uploads > last_completed_uploads && app.tabs.active().fs.is_some() {
-                    last_completed_uploads = completed_uploads;
-                    let path = app.tabs.active().browser.current_path.clone();
-                    spawn_list_dir(app, path, false, cx);
-                } else if completed_uploads < last_completed_uploads {
-                    last_completed_uploads = completed_uploads;
+                    if completed_uploads > last_completed_uploads
+                        && app.tabs.active().fs.is_some()
+                    {
+                        last_completed_uploads = completed_uploads;
+                        let path = app.tabs.active().browser.current_path.clone();
+                        spawn_list_dir(app, path, false, cx);
+                    } else if completed_uploads < last_completed_uploads {
+                        last_completed_uploads = completed_uploads;
+                    }
                 }
                 let edit_changed = app.drain_edit_events();
                 if changed || edit_changed {

@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    div, ease_in_out, ease_out_quint, linear, pulsating_between, px, radians, svg, Animation,
-    AnimationExt, AnyElement, Div, ElementId, IntoElement, ParentElement, Rgba, SharedString,
-    Styled, Transformation,
+    div, ease_out_quint, linear, pulsating_between, px, radians, svg, Animation, AnimationExt,
+    AnyElement, Div, ElementId, IntoElement, ParentElement, Rgba, SharedString, Styled,
+    Transformation,
 };
 
 /// Apply a subtle fade-in backdrop animation (instant when `reduce_motion` is true).
@@ -115,30 +115,6 @@ pub fn animate_pane_switch(el: Div, switch_seq: u64, reduce_motion: bool) -> Any
         |this, delta| {
             this.opacity(0.35 + 0.65 * delta)
                 .mt(px(5.0 * (1.0 - delta)))
-        },
-    )
-    .into_any_element()
-}
-
-/// Gentle vertical bobbing for active upload (`dir_up = true`) or download icons.
-pub fn animate_bob(
-    el: Div,
-    id: impl Into<ElementId>,
-    dir_up: bool,
-    reduce_motion: bool,
-) -> AnyElement {
-    if reduce_motion {
-        return el.into_any_element();
-    }
-    let sign = if dir_up { -1.0 } else { 1.0 };
-    el.with_animation(
-        id,
-        Animation::new(Duration::from_millis(950))
-            .repeat()
-            .with_easing(ease_in_out),
-        move |this, delta| {
-            let wave = (delta * TAU).sin();
-            this.mt(px(sign * wave * 1.6))
         },
     )
     .into_any_element()

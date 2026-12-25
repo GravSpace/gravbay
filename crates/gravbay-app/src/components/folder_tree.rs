@@ -1,6 +1,7 @@
 //! Virtualized lazy-loaded Folder Tree renderer with disclosure chevrons and guides.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
@@ -34,7 +35,7 @@ pub struct FolderTreeCallbacks {
 /// Render the flattened, virtualized folder tree with aligned `Date modified` and `Size` columns.
 pub fn render_folder_tree(
     p: Palette,
-    rows: Vec<TreeRow>,
+    rows: Arc<[TreeRow]>,
     selected_path: Option<&RemotePath>,
     row_height: f32,
     loading_root: bool,

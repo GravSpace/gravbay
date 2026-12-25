@@ -8,7 +8,7 @@
 <p align="center">Files land where they belong.</p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0--beta.1-2F6BFF" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0--beta.2-2F6BFF" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-22A06B" />
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-0E1A33" />
 </p>
@@ -17,7 +17,7 @@ Native cross-platform desktop file transfer client written in Rust and GPUI. Zer
 
 ## Status beta
 
-`0.1.0-beta.1` completes milestones M1–M5:
+`0.1.0-beta.2` completes milestones M1–M5:
 
 - **Protocols:** SFTP (`russh` + `russh-sftp`), FTP/FTPS (`suppaftp` + `rustls`), WebDAV (`reqwest` + `quick-xml`), and S3 / S3-compatible storage (`aws-sdk-s3` for AWS, MinIO, R2, Wasabi).
 - **Multi-tab browser:** independent connection tabs with virtualized list (`uniform_list`), sort by column, breadcrumb navigation, back/forward history, filter, hidden-file toggle, and compact (24 px) / comfortable (28 px) row density.
@@ -71,8 +71,8 @@ cargo test -p gravbay-protocols --test docker_protocols -- --ignored
 Packaging beta:
 
 ```bash
-./scripts/package-macos.sh 0.1.0-beta.1   # macOS .app + .dmg
-./scripts/package-linux.sh 0.1.0-beta.1   # Linux AppDir / AppImage
+./scripts/package-macos.sh   # macOS .app + .dmg (default: versi di Cargo.toml)
+./scripts/package-linux.sh   # Linux AppDir / AppImage (default: versi di Cargo.toml)
 ```
 
 Workflow rilis lintas platform (macOS `.dmg`, Linux `.AppImage`, Windows `.zip`) tersedia di `.github/workflows/release.yml`.

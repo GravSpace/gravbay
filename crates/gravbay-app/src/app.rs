@@ -61,8 +61,11 @@ pub struct GravbayApp {
     pub(crate) conflict_apply_all: bool,
     pub(crate) prompt_input: Option<Entity<InputState>>,
     pub(crate) bm_inputs: Option<BookmarkFormInputs>,
+    pub(crate) tg_auth: Option<crate::app_telegram_auth::ActiveTelegramAuth>,
     pub(crate) preview: Option<PreviewState>,
     pub(crate) preview_editor: Option<Entity<EditorState>>,
+    pub(crate) preview_editor_sub: Option<Subscription>,
+    pub(crate) preview_dirty_stale: bool,
     pub(crate) pending_editor_text: Option<(String, &'static str)>,
     pub(crate) preview_seq: u64,
     pub(crate) clipboard: Option<RemoteClipboard>,
@@ -119,8 +122,11 @@ impl GravbayApp {
             conflict_apply_all: false,
             prompt_input: None,
             bm_inputs: None,
+            tg_auth: None,
             preview: None,
             preview_editor: None,
+            preview_editor_sub: None,
+            preview_dirty_stale: false,
             pending_editor_text: None,
             preview_seq: 0,
             clipboard: None,
@@ -308,7 +314,12 @@ impl Render for GravbayApp {
             self.toast = None;
         }
         self.ensure_preview_editor(window, cx);
-        self.sync_preview_dirty(cx);
+        if matches!(self.modal, Some(ActiveModal::TelegramLogin(_))) {
+            self.ensure_tg_inputs(window, cx);
+        }
+        if self.preview_dirty_stale {
+            self.sync_preview_dirty(cx);
+        }
 
         let reduce = self.bookmarks.config.reduce_motion;
         let p = if self.is_dark {

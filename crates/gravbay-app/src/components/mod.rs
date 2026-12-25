@@ -9,6 +9,7 @@ pub type UiCallback = Box<dyn Fn(&mut Window, &mut App)>;
 pub type ArgCallback<T> = Box<dyn Fn(T, &mut Window, &mut App)>;
 
 pub mod bookmark_modal;
+pub mod bookmark_telegram_fields;
 pub mod chmod_modal;
 pub mod chrome_ui;
 pub mod conflict_modal;
@@ -31,6 +32,7 @@ pub mod sidebar;
 pub mod sidebar_helpers;
 pub mod status_bar;
 pub mod tab_bar;
+pub mod telegram_login_modal;
 pub mod toast;
 pub mod toolbar;
 pub mod transfer_panel;

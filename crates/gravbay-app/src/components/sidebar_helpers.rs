@@ -23,6 +23,15 @@ pub fn bookmark_subtitle(bm: &Bookmark) -> String {
                 format!("{proto} · {bucket}")
             }
         }
+        ProtocolKind::Telegram => {
+            let target = match bm.auth {
+                gravbay_core::AuthMethod::Telegram {
+                    chat_id: Some(id), ..
+                } => format!("channel {id}"),
+                _ => "Gravbay Drive".to_string(),
+            };
+            format!("{proto} · {target}")
+        }
         _ => {
             let user = bm.username.trim();
             let port_suffix = if bm.port != bm.protocol.default_port() {

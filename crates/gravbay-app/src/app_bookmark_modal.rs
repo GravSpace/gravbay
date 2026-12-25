@@ -32,6 +32,8 @@ impl GravbayApp {
             region: create_input(w, cx, "us-east-1", &draft.region),
             endpoint: create_input(w, cx, "http://127.0.0.1:9000", &draft.endpoint),
             base_path: create_input(w, cx, "/dav", &draft.base_path),
+            api_id: create_input(w, cx, "1234567", &draft.api_id),
+            chat_id: create_input(w, cx, "Auto (Gravbay Drive)", &draft.chat_id),
         });
         self.modal = Some(ActiveModal::BookmarkForm(draft));
         cx.notify();
@@ -55,6 +57,8 @@ impl GravbayApp {
             draft.region = inputs.region.read(cx).value().to_string();
             draft.endpoint = inputs.endpoint.read(cx).value().to_string();
             draft.base_path = inputs.base_path.read(cx).value().to_string();
+            draft.api_id = inputs.api_id.read(cx).value().to_string();
+            draft.chat_id = inputs.chat_id.read(cx).value().to_string();
         }
         draft
     }

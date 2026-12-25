@@ -96,6 +96,7 @@ pub fn protocol_icon(kind: ProtocolKind) -> IconName {
         ProtocolKind::Ftps => IconName::Lock,
         ProtocolKind::Sftp => IconName::Server,
         ProtocolKind::Ftp => IconName::Database,
+        ProtocolKind::Telegram => IconName::Send,
     }
 }
 

@@ -1,7 +1,9 @@
 //! Concurrent transfer queue scheduler with pause/resume, conflicts, and persistence.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -15,9 +17,10 @@ use crate::job::{
     TransferState, TransferSummary,
 };
 use crate::progress::{summarize_jobs, ThroughputTracker};
+use crate::queue_hooks::QueueHooks;
 use crate::retry::RetryPolicy;
 use crate::state_store::TransferStateStore;
-use crate::worker::{run_job, ControlSignal, WorkerHooks, WorkerOutcome};
+use crate::worker::{run_job, ControlSignal, WorkerOutcome};
 
 /// Immutable snapshot consumed by the GPUI thread (~10 Hz).
 #[derive(Debug, Clone, Default)]
@@ -30,26 +33,38 @@ pub struct QueueSnapshot {
     pub pending_conflict: Option<PendingConflict>,
 }
 
-struct ConflictWaiter {
-    prompt: PendingConflict,
-    tx: oneshot::Sender<ConflictDecision>,
+pub(super) struct ConflictWaiter {
+    pub(super) prompt: PendingConflict,
+    pub(super) tx: oneshot::Sender<ConflictDecision>,
 }
 
-struct QueueInner {
+/// Factory invoked by workers to rebuild a dropped [`RemoteFs`] session.
+pub type ReconnectFactory =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<Arc<dyn RemoteFs>>> + Send>> + Send + Sync>;
+
+pub(super) struct QueueInner {
     next_id: u64,
-    jobs: Vec<TransferJob>,
-    signals: HashMap<TransferId, Arc<ControlSignal>>,
-    trackers: HashMap<TransferId, ThroughputTracker>,
-    global_tracker: ThroughputTracker,
-    conflicts: Vec<ConflictWaiter>,
-    fs: Option<Arc<dyn RemoteFs>>,
+    pub(super) revision: u64,
+    pub(super) jobs: Vec<TransferJob>,
+    pub(super) signals: HashMap<TransferId, Arc<ControlSignal>>,
+    pub(super) trackers: HashMap<TransferId, ThroughputTracker>,
+    pub(super) global_tracker: ThroughputTracker,
+    pub(super) conflicts: Vec<ConflictWaiter>,
+    pub(super) fs: Option<Arc<dyn RemoteFs>>,
+    pub(super) reconnect_factory: Option<ReconnectFactory>,
     bookmark_id: Option<String>,
     max_concurrent: usize,
     default_conflict_rule: ConflictRule,
     batch_conflict_override: Option<ConflictRule>,
     retry: RetryPolicy,
     state_path: Option<PathBuf>,
-    dirty: bool,
+    pub(super) dirty: bool,
+}
+
+impl QueueInner {
+    pub(super) fn bump_rev(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
 }
 
 /// Thread-safe handle to Gravbay's background transfer queue.
@@ -82,12 +97,14 @@ impl TransferQueue {
             .saturating_add(1);
         let inner = QueueInner {
             next_id,
+            revision: 0,
             jobs: restored,
             signals: HashMap::new(),
             trackers: HashMap::new(),
             global_tracker: ThroughputTracker::default(),
             conflicts: Vec::new(),
             fs: None,
+            reconnect_factory: None,
             bookmark_id: None,
             max_concurrent: max_concurrent.max(1).min(DEFAULT_CONCURRENCY.max(16)),
             default_conflict_rule,
@@ -112,6 +129,13 @@ impl TransferQueue {
             g.fs = fs;
         }
         self.wake.notify_one();
+    }
+
+    /// Register or clear a factory invoked up to 3× when a transfer drops transiently.
+    pub fn set_reconnect_factory(&self, factory: Option<ReconnectFactory>) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.reconnect_factory = factory;
+        }
     }
 
     /// Update the maximum number of simultaneous transfers at runtime (clamped to `1..=16`).
@@ -174,6 +198,7 @@ impl TransferQueue {
                 multipart_resume: None,
             });
             g.dirty = true;
+            g.bump_rev();
             id
         } else {
             TransferId(0)
@@ -192,6 +217,7 @@ impl TransferQueue {
                 if job.state == TransferState::Queued {
                     job.state = TransferState::Paused;
                     g.dirty = true;
+                    g.bump_rev();
                 }
             }
         }
@@ -205,6 +231,7 @@ impl TransferQueue {
                     job.state = TransferState::Queued;
                     job.attempts = 0;
                     g.dirty = true;
+                    g.bump_rev();
                 }
             }
         }
@@ -222,6 +249,7 @@ impl TransferQueue {
                     job.state = TransferState::Queued;
                     job.attempts = 0;
                     g.dirty = true;
+                    g.bump_rev();
                 }
             }
         }
@@ -251,6 +279,7 @@ impl TransferQueue {
                     job.state = TransferState::Cancelled;
                     job.bytes_per_sec = 0;
                     g.dirty = true;
+                    g.bump_rev();
                 }
             }
         }
@@ -271,6 +300,7 @@ impl TransferQueue {
                 )
             });
             g.dirty = true;
+            g.bump_rev();
         }
     }
 
@@ -288,8 +318,23 @@ impl TransferQueue {
             if let Some(pos) = g.conflicts.iter().position(|c| c.prompt.job_id == job_id) {
                 let waiter = g.conflicts.remove(pos);
                 let _ = waiter.tx.send(decision);
+                g.bump_rev();
             }
         }
+    }
+
+    /// Read a point-in-time snapshot only when queue state changed since `last_rev`.
+    #[must_use]
+    pub fn snapshot_if_changed(&self, last_rev: u64) -> Option<(u64, QueueSnapshot)> {
+        let mut g = self.inner.lock().ok()?;
+        let active = g
+            .jobs
+            .iter()
+            .any(|j| j.state == TransferState::Running);
+        if !active && g.revision == last_rev {
+            return None;
+        }
+        Some((g.revision, build_snapshot(&mut g)))
     }
 
     /// Read a point-in-time snapshot for rendering the UI.
@@ -298,37 +343,7 @@ impl TransferQueue {
         let Ok(mut g) = self.inner.lock() else {
             return QueueSnapshot::default();
         };
-        let now = Instant::now();
-        let active = g
-            .jobs
-            .iter()
-            .filter(|j| j.state == TransferState::Running)
-            .count();
-        let global_bps = if active == 0 {
-            g.global_tracker.reset();
-            0
-        } else {
-            g.global_tracker.bytes_per_sec(now)
-        };
-        let inner = &mut *g;
-        for job in &mut inner.jobs {
-            if job.state == TransferState::Running {
-                job.bytes_per_sec = inner
-                    .trackers
-                    .get_mut(&job.id)
-                    .map(|t| t.bytes_per_sec(now))
-                    .unwrap_or(0);
-            } else {
-                job.bytes_per_sec = 0;
-            }
-        }
-        let summary = summarize_jobs(&g.jobs, global_bps);
-        let pending_conflict = g.conflicts.first().map(|c| c.prompt.clone());
-        QueueSnapshot {
-            jobs: g.jobs.clone(),
-            summary,
-            pending_conflict,
-        }
+        build_snapshot(&mut g)
     }
 
     /// Persist unfinished jobs to TOML if modified since the last save.
@@ -393,19 +408,24 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
                 to_launch.push((Arc::clone(&fs), job.clone(), rule, retry, sig));
             }
         }
+        if !to_launch.is_empty() {
+            inner.bump_rev();
+        }
         if running == 0 && to_launch.is_empty() {
             g.batch_conflict_override = None;
         }
     }
     let count = to_launch.len();
-    for (fs, job, rule, retry, sig) in to_launch {
+            for (fs, job, rule, retry, sig) in to_launch {
         let inner_c = Arc::clone(inner);
         let wake_c = Arc::clone(wake);
+        let rt_c = rt.clone();
         rt.spawn(async move {
             let id = job.id;
             let mut hooks = QueueHooks {
                 id,
                 inner: Arc::clone(&inner_c),
+                runtime: rt_c,
             };
             let outcome = run_job(fs, job, rule, retry, sig, &mut hooks).await;
             apply_outcome(&inner_c, id, outcome);
@@ -415,61 +435,35 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
     count
 }
 
-struct QueueHooks {
-    id: TransferId,
-    inner: Arc<Mutex<QueueInner>>,
-}
-
-impl WorkerHooks for QueueHooks {
-    fn ask_conflict(&mut self, prompt: PendingConflict) -> oneshot::Receiver<ConflictDecision> {
-        let (tx, rx) = oneshot::channel();
-        if let Ok(mut g) = self.inner.lock() {
-            g.conflicts.push(ConflictWaiter { prompt, tx });
-        }
-        rx
-    }
-
-    fn on_target_renamed(&mut self, local_path: PathBuf, remote_path: RemotePath) {
-        if let Ok(mut g) = self.inner.lock() {
-            if let Some(job) = g.jobs.iter_mut().find(|j| j.id == self.id) {
-                job.local_path = local_path;
-                job.remote_path = remote_path;
-                g.dirty = true;
-            }
-        }
-    }
-
-    fn on_progress(&mut self, delta: u64, offset: u64, total: u64) {
-        if let Ok(mut g) = self.inner.lock() {
-            let now = Instant::now();
-            g.global_tracker.record(delta, now);
-            if let Some(t) = g.trackers.get_mut(&self.id) {
-                t.record(delta, now);
-            }
-            if let Some(job) = g.jobs.iter_mut().find(|j| j.id == self.id) {
-                job.transferred_bytes = offset;
-                if total > 0 {
-                    job.total_bytes = total;
-                }
-            }
+fn build_snapshot(g: &mut QueueInner) -> QueueSnapshot {
+    let now = Instant::now();
+    let active = g
+        .jobs
+        .iter()
+        .any(|j| j.state == TransferState::Running);
+    let global_bps = if active {
+        g.global_tracker.bytes_per_sec(now)
+    } else {
+        g.global_tracker.reset();
+        0
+    };
+    for job in &mut g.jobs {
+        if job.state == TransferState::Running {
+            job.bytes_per_sec = g
+                .trackers
+                .get_mut(&job.id)
+                .map(|t| t.bytes_per_sec(now))
+                .unwrap_or(0);
+        } else {
+            job.bytes_per_sec = 0;
         }
     }
-
-    fn on_retry(&mut self, attempt: u32) {
-        if let Ok(mut g) = self.inner.lock() {
-            if let Some(job) = g.jobs.iter_mut().find(|j| j.id == self.id) {
-                job.attempts = attempt;
-            }
-        }
-    }
-
-    fn on_multipart_state(&mut self, state: Option<gravbay_core::MultipartResumeState>) {
-        if let Ok(mut g) = self.inner.lock() {
-            if let Some(job) = g.jobs.iter_mut().find(|j| j.id == self.id) {
-                job.multipart_resume = state;
-                g.dirty = true;
-            }
-        }
+    let summary = summarize_jobs(&g.jobs, global_bps);
+    let pending_conflict = g.conflicts.first().map(|c| c.prompt.clone());
+    QueueSnapshot {
+        jobs: g.jobs.clone(),
+        summary,
+        pending_conflict,
     }
 }
 
@@ -480,6 +474,7 @@ fn apply_outcome(inner: &Arc<Mutex<QueueInner>>, id: TransferId, outcome: Worker
         if let Some(job) = g.jobs.iter_mut().find(|j| j.id == id) {
             job.apply_outcome(outcome);
             g.dirty = true;
+            g.bump_rev();
         }
     }
 }

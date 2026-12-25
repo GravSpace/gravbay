@@ -69,20 +69,10 @@ pub fn render_file_list(
         .into_any_element()
     } else {
         let count = browser.visible_indices.len();
+        let entries = std::sync::Arc::clone(&browser.entries);
+        let visible_indices = std::sync::Arc::clone(&browser.visible_indices);
+        let selected_index = browser.selected_index;
         let highlight = browser.active_highlight().map(|(p, seq)| (p.clone(), seq));
-        let rows: Vec<(RemoteEntry, bool, Option<u64>)> = browser
-            .visible_indices
-            .iter()
-            .enumerate()
-            .map(|(vis_idx, &raw_idx)| {
-                let entry = browser.entries[raw_idx].clone();
-                let hl = highlight
-                    .as_ref()
-                    .filter(|(hp, _)| hp == &entry.path)
-                    .map(|(_, seq)| *seq);
-                (entry, browser.selected_index == Some(vis_idx), hl)
-            })
-            .collect();
         let on_sel = std::rc::Rc::new(on_select);
         let on_op = std::rc::Rc::new(on_open);
         let on_ctx = std::rc::Rc::new(on_context_menu);
@@ -96,7 +86,12 @@ pub fn render_file_list(
                 uniform_list("gravbay-file-list", count, move |range, _, _| {
                     range
                         .map(|idx| {
-                            let (entry, selected, hl_seq) = &rows[idx];
+                            let raw_idx = visible_indices[idx];
+                            let entry = &entries[raw_idx];
+                            let hl_seq = highlight
+                                .as_ref()
+                                .filter(|(hp, _)| hp == &entry.path)
+                                .map(|(_, seq)| *seq);
                             let entry_menu = entry.clone();
                             let sel_cb = on_sel.clone();
                             let op_cb = on_op.clone();
@@ -105,8 +100,8 @@ pub fn render_file_list(
                                 p,
                                 idx,
                                 entry,
-                                *selected,
-                                *hl_seq,
+                                selected_index == Some(idx),
+                                hl_seq,
                                 reduce_motion,
                                 row_height,
                                 cols,

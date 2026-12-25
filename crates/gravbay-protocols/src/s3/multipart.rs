@@ -140,22 +140,28 @@ impl S3Writer {
                 .await;
         }
         self.buffer.clear();
+        self.buffer.shrink_to_fit();
     }
 }
 
 #[async_trait]
 impl RemoteWriter for S3Writer {
     async fn write_all(&mut self, data: &[u8]) -> CoreResult<()> {
-        self.buffer.extend_from_slice(data);
-        while self.buffer.len() >= PART_SIZE {
-            let remainder = self.buffer.split_off(PART_SIZE);
-            if let Err(err) = self.flush_part().await {
-                // Keep already-uploaded parts intact when a multipart upload has started
-                // so the transfer worker can resume or explicitly abort on cancel.
-                self.buffer.clear();
-                return Err(err);
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            let need = PART_SIZE.saturating_sub(self.buffer.len());
+            let take = need.min(remaining.len());
+            self.buffer.extend_from_slice(&remaining[..take]);
+            remaining = &remaining[take..];
+            if self.buffer.len() == PART_SIZE {
+                if let Err(err) = self.flush_part().await {
+                    // Keep already-uploaded parts intact when a multipart upload has started
+                    // so the transfer worker can resume or explicitly abort on cancel.
+                    self.buffer.clear();
+                    self.buffer.shrink_to_fit();
+                    return Err(err);
+                }
             }
-            self.buffer = remainder;
         }
         Ok(())
     }
@@ -209,6 +215,7 @@ impl RemoteWriter for S3Writer {
 
     async fn suspend(mut self: Box<Self>) -> Option<MultipartResumeState> {
         self.buffer.clear();
+        self.buffer.shrink_to_fit();
         let snap = self.snapshot_resume();
         if snap.is_none() {
             self.abort_inner().await;

@@ -2,6 +2,7 @@
 
 mod client;
 mod parse;
+mod stream;
 mod tls;
 
 pub use client::FtpClient;

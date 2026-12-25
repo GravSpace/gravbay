@@ -322,3 +322,66 @@ async fn resumes_download_from_nonzero_offset() {
     assert_eq!(std::fs::read(&local).expect("read"), payload);
     let _ = std::fs::remove_file(&state_path);
 }
+
+#[tokio::test]
+async fn snapshot_if_changed_skips_idle_clones() {
+    let queue = TransferQueue::new(
+        tokio::runtime::Handle::current(),
+        1,
+        ConflictRule::Ask,
+        RetryPolicy::default(),
+        None,
+    );
+    let (rev0, snap0) = queue.snapshot_if_changed(u64::MAX).expect("initial snap");
+    assert!(snap0.jobs.is_empty());
+    assert!(queue.snapshot_if_changed(rev0).is_none());
+
+    let local = temp_file("rev.bin", b"abc");
+    let remote = RemotePath::parse("/rev.bin").expect("path");
+    let _id = queue.enqueue_upload(local, remote, 3);
+    let (rev1, snap1) = queue.snapshot_if_changed(rev0).expect("updated snap");
+    assert_ne!(rev1, rev0);
+    assert_eq!(snap1.jobs.len(), 1);
+}
+
+#[tokio::test]
+async fn reconnect_factory_swaps_dropped_session_and_completes() {
+    let broken_state = Arc::new(Mutex::new(MockState {
+        fail_writes: 10,
+        ..MockState::default()
+    }));
+    let healthy_state = Arc::new(Mutex::new(MockState::default()));
+    let broken = Arc::new(MockFs::new(broken_state));
+    let healthy = Arc::new(MockFs::new(Arc::clone(&healthy_state)));
+    let healthy_clone = Arc::clone(&healthy);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_c = Arc::clone(&calls);
+
+    let local = temp_file("reconn.bin", b"hello-reconnect");
+    let remote = RemotePath::parse("/reconn.bin").expect("path");
+    let queue = TransferQueue::new(
+        tokio::runtime::Handle::current(),
+        1,
+        ConflictRule::Overwrite,
+        RetryPolicy {
+            max_attempts: 3,
+            base_delay: Duration::from_millis(10),
+            max_delay: Duration::from_millis(20),
+        },
+        None,
+    );
+    queue.set_session(Some("m".into()), Some(broken));
+    queue.set_reconnect_factory(Some(Arc::new(move || {
+        calls_c.fetch_add(1, Ordering::SeqCst);
+        let h = Arc::clone(&healthy_clone);
+        Box::pin(async move { Some(h as Arc<dyn RemoteFs>) })
+    })));
+    queue.enqueue_upload(local, remote.clone(), 15);
+
+    wait_for(&queue, |s| s.jobs[0].state == TransferState::Completed).await;
+    assert!(calls.load(Ordering::SeqCst) >= 1);
+    assert_eq!(
+        healthy_state.lock().expect("lock").files.get(remote.as_str()),
+        Some(&b"hello-reconnect".to_vec())
+    );
+}

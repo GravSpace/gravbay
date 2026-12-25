@@ -5,7 +5,11 @@ set -euo pipefail
 # Signing & notarization require APPLE_SIGNING_IDENTITY and notarytool credentials.
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-0.1.0-beta.1}"
+VERSION="${1:-$(awk -F'"' '/^\[workspace\.package\]/{s=1;next} /^\[/{s=0} s && /^version[[:space:]]*=/{print $2; exit}' "${ROOT_DIR}/Cargo.toml")}"
+if [ -z "${VERSION}" ]; then
+  echo "Failed to read [workspace.package] version from ${ROOT_DIR}/Cargo.toml" >&2
+  exit 1
+fi
 OUT_DIR="${ROOT_DIR}/dist"
 APP_DIR="${OUT_DIR}/Gravbay.app"
 DMG_PATH="${OUT_DIR}/gravbay-${VERSION}-macos-$(uname -m).dmg"

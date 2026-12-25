@@ -1,5 +1,6 @@
 //! `RemoteFs` implementation for SFTP.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,11 +20,24 @@ use super::convert::to_remote_entry;
 use super::stream::{SftpReader, SftpWriter};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const KEEPALIVE_MAX: usize = 3;
+
+fn build_ssh_config() -> client::Config {
+    client::Config {
+        inactivity_timeout: None,
+        keepalive_interval: Some(KEEPALIVE_INTERVAL),
+        keepalive_max: KEEPALIVE_MAX,
+        nodelay: true,
+        ..client::Config::default()
+    }
+}
 
 /// Active SFTP session implementing [`RemoteFs`].
 pub struct SftpClient {
     ssh: Mutex<Handle<SftpHandler>>,
     sftp: Arc<SftpSession>,
+    alive: Arc<AtomicBool>,
 }
 
 impl SftpClient {
@@ -34,16 +48,15 @@ impl SftpClient {
         host_keys: Arc<Mutex<HostKeyStore>>,
     ) -> CoreResult<Self> {
         let last_host_key_error = Arc::new(Mutex::new(None));
+        let alive = Arc::new(AtomicBool::new(true));
         let handler = SftpHandler::new(
             bookmark.host.clone(),
             bookmark.port,
             host_keys,
             Arc::clone(&last_host_key_error),
+            Arc::clone(&alive),
         );
-        let config = Arc::new(client::Config {
-            inactivity_timeout: Some(Duration::from_secs(60)),
-            ..client::Config::default()
-        });
+        let config = Arc::new(build_ssh_config());
         let addr = (bookmark.host.as_str(), bookmark.port);
         let connect_fut = client::connect(config, addr, handler);
         let mut ssh = tokio::time::timeout(CONNECT_TIMEOUT, connect_fut)
@@ -85,6 +98,7 @@ impl SftpClient {
         Ok(Self {
             ssh: Mutex::new(ssh),
             sftp: Arc::new(sftp),
+            alive,
         })
     }
 }
@@ -239,7 +253,15 @@ impl RemoteFs for SftpClient {
         Ok(Some(Box::new(writer)))
     }
 
+    fn is_connected(&self) -> bool {
+        if !self.alive.load(Ordering::Acquire) {
+            return false;
+        }
+        self.ssh.try_lock().map(|g| !g.is_closed()).unwrap_or(true)
+    }
+
     async fn close(&self) -> CoreResult<()> {
+        self.alive.store(false, Ordering::Release);
         let _ = self.sftp.close().await;
         let _ = self
             .ssh
@@ -264,5 +286,19 @@ pub(super) fn map_sftp_err(path: &str, err: russh_sftp::client::error::Error) ->
         }
     } else {
         CoreError::Connection { message: text }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_ssh_config;
+
+    #[test]
+    fn ssh_config_enables_keepalive_without_idle_self_drop() {
+        let cfg = build_ssh_config();
+        assert!(cfg.inactivity_timeout.is_none());
+        assert!(cfg.keepalive_interval.is_some());
+        assert!(cfg.keepalive_max > 0);
+        assert!(cfg.nodelay);
     }
 }

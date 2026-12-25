@@ -9,11 +9,12 @@ publish = false
 description = "Remote filesystem protocol implementations for Gravbay"
 
 [features]
-default = ["sftp", "ftp", "webdav", "s3"]
+default = ["sftp", "ftp", "webdav", "s3", "telegram"]
 sftp = ["dep:russh", "dep:russh-sftp"]
 ftp = ["dep:suppaftp", "dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
 webdav = ["dep:base64", "dep:reqwest", "dep:quick-xml", "dep:futures-util"]
 s3 = ["dep:aws-sdk-s3", "dep:aws-credential-types"]
+telegram = ["dep:grammers-client", "dep:grammers-mtsender", "dep:grammers-session", "dep:grammers-tl-types", "dep:serde", "dep:serde_json", "dep:directories"]
 
 [dependencies]
 async-trait.workspace = true
@@ -21,7 +22,12 @@ aws-credential-types = { workspace = true, optional = true }
 aws-sdk-s3 = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 chrono.workspace = true
+directories = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+grammers-client = { workspace = true, optional = true }
+grammers-mtsender = { workspace = true, optional = true }
+grammers-session = { workspace = true, optional = true }
+grammers-tl-types = { workspace = true, optional = true }
 gravbay-core.workspace = true
 quick-xml = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
@@ -29,6 +35,8 @@ russh = { workspace = true, optional = true }
 russh-sftp = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-pki-types = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 suppaftp = { workspace = true, optional = true }
 tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }

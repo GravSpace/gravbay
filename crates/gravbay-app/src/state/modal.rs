@@ -19,6 +19,7 @@ pub enum TestConnState {
 #[derive(Debug, Clone)]
 pub enum ActiveModal {
     BookmarkForm(BookmarkDraft),
+    TelegramLogin(crate::state::telegram::TelegramAuthDraft),
     HostKeyConfirm(HostKeyPrompt),
     Conflict(PendingConflict),
     ConfirmDelete {
@@ -105,6 +106,8 @@ pub struct BookmarkDraft {
     pub region: String,
     pub endpoint: String,
     pub base_path: String,
+    pub api_id: String,
+    pub chat_id: String,
     pub force_path_style: bool,
     pub use_tls: Option<bool>,
     pub implicit_tls: bool,
@@ -128,6 +131,8 @@ impl BookmarkDraft {
             region: "us-east-1".to_string(),
             endpoint: String::new(),
             base_path: String::new(),
+            api_id: String::new(),
+            chat_id: String::new(),
             force_path_style: false,
             use_tls: None,
             implicit_tls: false,
@@ -136,17 +141,42 @@ impl BookmarkDraft {
     }
 
     pub fn from_bookmark(bm: &Bookmark) -> Self {
-        let (auth_mode, key_path, username) = match &bm.auth {
-            AuthMethod::Password => ("password", String::new(), bm.username.clone()),
+        let (auth_mode, key_path, username, api_id, chat_id) = match &bm.auth {
+            AuthMethod::Password => (
+                "password",
+                String::new(),
+                bm.username.clone(),
+                String::new(),
+                String::new(),
+            ),
             AuthMethod::SshKey { key_path } => (
                 "ssh_key",
                 key_path.display().to_string(),
                 bm.username.clone(),
+                String::new(),
+                String::new(),
             ),
-            AuthMethod::SshAgent => ("ssh_agent", String::new(), bm.username.clone()),
-            AuthMethod::S3AccessKey { access_key_id } => {
-                ("s3_key", String::new(), access_key_id.clone())
-            }
+            AuthMethod::SshAgent => (
+                "ssh_agent",
+                String::new(),
+                bm.username.clone(),
+                String::new(),
+                String::new(),
+            ),
+            AuthMethod::S3AccessKey { access_key_id } => (
+                "s3_key",
+                String::new(),
+                access_key_id.clone(),
+                String::new(),
+                String::new(),
+            ),
+            AuthMethod::Telegram { api_id, chat_id } => (
+                "telegram",
+                String::new(),
+                bm.username.clone(),
+                api_id.to_string(),
+                chat_id.map(|c| c.to_string()).unwrap_or_default(),
+            ),
         };
         Self {
             id: Some(bm.id.clone()),
@@ -163,6 +193,8 @@ impl BookmarkDraft {
             region: bm.region.clone().unwrap_or_else(|| "us-east-1".to_string()),
             endpoint: bm.endpoint.clone().unwrap_or_default(),
             base_path: bm.initial_path.clone().unwrap_or_default(),
+            api_id,
+            chat_id,
             force_path_style: bm.force_path_style,
             use_tls: bm.use_tls,
             implicit_tls: bm.implicit_tls,
@@ -172,15 +204,20 @@ impl BookmarkDraft {
 
     pub fn to_bookmark(&self) -> Result<Bookmark, String> {
         let is_s3 = self.protocol == ProtocolKind::S3;
-        let host = self.host.trim();
+        let is_tg = self.protocol == ProtocolKind::Telegram;
+        let host = if is_tg {
+            "telegram.org"
+        } else {
+            self.host.trim()
+        };
         let bucket = self.bucket.trim();
         if is_s3 && bucket.is_empty() {
             return Err("S3 bucket name cannot be empty.".to_string());
         }
-        if !is_s3 && host.is_empty() {
+        if !is_s3 && !is_tg && host.is_empty() {
             return Err("Host cannot be empty.".to_string());
         }
-        let port: u16 = if is_s3 && self.port.trim().is_empty() {
+        let port: u16 = if (is_s3 || is_tg) && self.port.trim().is_empty() {
             443
         } else {
             self.port
@@ -188,7 +225,13 @@ impl BookmarkDraft {
                 .parse()
                 .map_err(|_| "Port must be a number between 1 and 65535.".to_string())?
         };
-        let fallback_name = if is_s3 { bucket } else { host };
+        let fallback_name = if is_s3 {
+            bucket
+        } else if is_tg {
+            "Telegram Drive"
+        } else {
+            host
+        };
         let name = if self.name.trim().is_empty() {
             fallback_name.to_string()
         } else {
@@ -201,7 +244,27 @@ impl BookmarkDraft {
                 .unwrap_or(0);
             format!("{}-{now}", name.to_lowercase().replace(' ', "-"))
         });
-        let auth = if is_s3 {
+        let auth = if is_tg {
+            let api_id: i32 = self
+                .api_id
+                .trim()
+                .parse()
+                .map_err(|_| "Telegram API ID must be a positive integer.".to_string())?;
+            if api_id <= 0 {
+                return Err("Telegram API ID must be a positive integer.".to_string());
+            }
+            let chat_id = if self.chat_id.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    self.chat_id
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| "Channel ID must be a numeric ID or blank.".to_string())?,
+                )
+            };
+            AuthMethod::Telegram { api_id, chat_id }
+        } else if is_s3 {
             AuthMethod::S3AccessKey {
                 access_key_id: self.username.trim().to_string(),
             }

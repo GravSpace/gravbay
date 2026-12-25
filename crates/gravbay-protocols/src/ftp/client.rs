@@ -1,31 +1,41 @@
 //! FTP and FTPS `RemoteFs` implementation using `suppaftp`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use gravbay_core::{
-    Bookmark, CoreError, CoreResult, EntryKind, FsCapabilities, HostKeyStatus, HostKeyStore,
-    Permissions, ProtocolKind, RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter,
-    SecretString,
+    Bookmark, CoreError, CoreResult, EntryKind, FsCapabilities, HostKeyStore, Permissions,
+    RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString,
 };
-use suppaftp::tokio::{AsyncFtpStream, AsyncRustlsFtpStream};
-use suppaftp::types::FileType;
-use suppaftp::{FtpError, Mode, Status};
+use suppaftp::FtpError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
+use tokio::task::AbortHandle;
 
 use super::parse::{parse_list_line, parse_mlsd_line};
-use super::tls::build_connector;
+use super::stream::{
+    is_disconnect_err, map_ftp_err, map_path_err, open_connection, FtpConn, FtpReader, FtpWriter,
+};
 
-enum FtpConn {
-    Plain(AsyncFtpStream),
-    Tls(AsyncRustlsFtpStream),
+const NOOP_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Async FTP/FTPS client with `NOOP` keepalive and dedicated transfer connections.
+pub struct FtpClient {
+    bookmark: Bookmark,
+    secret: Option<SecretString>,
+    host_keys: Arc<Mutex<HostKeyStore>>,
+    protocol_label: &'static str,
+    conn: Arc<Mutex<FtpConn>>,
+    alive: Arc<AtomicBool>,
+    keepalive: AbortHandle,
 }
 
-/// Async FTP/FTPS client supporting passive binary mode and offset resume.
-pub struct FtpClient {
-    protocol_label: &'static str,
-    conn: Mutex<FtpConn>,
+impl Drop for FtpClient {
+    fn drop(&mut self) {
+        self.keepalive.abort();
+    }
 }
 
 impl FtpClient {
@@ -35,82 +45,69 @@ impl FtpClient {
         secret: Option<&SecretString>,
         host_keys: Arc<Mutex<HostKeyStore>>,
     ) -> CoreResult<Self> {
-        let addr = format!("{}:{}", bookmark.host, bookmark.port);
-        let user = if bookmark.username.trim().is_empty() {
-            "anonymous"
-        } else {
-            bookmark.username.trim()
-        };
-        let pass = secret
-            .map(|s| s.expose_secret())
-            .unwrap_or("anonymous@gravbay");
-
-        let use_tls = bookmark.protocol == ProtocolKind::Ftps || bookmark.use_tls == Some(true);
-        let mut conn = if use_tls {
-            let snapshot = host_keys.lock().await.clone();
-            let (connector, tofu) = build_connector(&bookmark.host, bookmark.port, snapshot);
-            let implicit = bookmark.implicit_tls || bookmark.port == 990;
-            let res = if implicit {
-                AsyncRustlsFtpStream::connect_secure_implicit(&addr, connector, &bookmark.host)
-                    .await
-            } else {
-                match AsyncRustlsFtpStream::connect(&addr).await {
-                    Ok(plain) => plain.into_secure(connector, &bookmark.host).await,
-                    Err(err) => Err(err),
-                }
-            };
-            let stream = match res {
-                Ok(s) => s,
-                Err(err) => return Err(map_tls_err(bookmark, err, &tofu)),
-            };
-            FtpConn::Tls(stream)
-        } else {
-            let stream = AsyncFtpStream::connect(&addr).await.map_err(map_ftp_err)?;
-            FtpConn::Plain(stream)
-        };
-
-        let result = match &mut conn {
-            FtpConn::Plain(s) => login_and_configure(s, user, pass).await,
-            FtpConn::Tls(s) => login_and_configure(s, user, pass).await,
-        };
-        result.map_err(|err| match err {
-            FtpError::UnexpectedResponse(resp) if matches!(resp.status, Status::NotLoggedIn) => {
-                CoreError::AuthFailed {
-                    target: bookmark.host.clone(),
-                    reason: "invalid username or password".to_string(),
-                }
-            }
-            other => map_ftp_err(other),
-        })?;
+        let (conn, protocol_label) =
+            open_connection(bookmark, secret, Arc::clone(&host_keys)).await?;
+        let conn = Arc::new(Mutex::new(conn));
+        let alive = Arc::new(AtomicBool::new(true));
+        let keepalive = spawn_noop_keepalive(Arc::clone(&conn), Arc::clone(&alive));
 
         Ok(Self {
-            protocol_label: if use_tls { "FTPS" } else { "FTP" },
-            conn: Mutex::new(conn),
+            bookmark: bookmark.clone(),
+            secret: secret.cloned(),
+            host_keys,
+            protocol_label,
+            conn,
+            alive,
+            keepalive,
         })
+    }
+
+    fn record_err(&self, err: &FtpError) {
+        if is_disconnect_err(err) {
+            self.alive.store(false, Ordering::Release);
+        }
     }
 }
 
-async fn login_and_configure<T>(
-    stream: &mut suppaftp::tokio::ImplAsyncFtpStream<T>,
-    user: &str,
-    pass: &str,
-) -> suppaftp::FtpResult<()>
-where
-    T: suppaftp::tokio::TokioTlsStream + Send + Sync + 'static,
-{
-    stream.login(user, pass).await?;
-    stream.set_mode(Mode::Passive);
-    stream.transfer_type(FileType::Binary).await?;
-    Ok(())
+fn spawn_noop_keepalive(conn: Arc<Mutex<FtpConn>>, alive: Arc<AtomicBool>) -> AbortHandle {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(NOOP_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if !alive.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(mut guard) = conn.try_lock() else {
+                continue;
+            };
+            let res = match &mut *guard {
+                FtpConn::Plain(s) => s.noop().await,
+                FtpConn::Tls(s) => s.noop().await,
+            };
+            if let Err(err) = res {
+                if is_disconnect_err(&err) {
+                    alive.store(false, Ordering::Release);
+                    break;
+                }
+            }
+        }
+    })
+    .abort_handle()
 }
 
 macro_rules! with_ftp {
     ($self:expr, $s:ident => $body:expr) => {{
         let mut guard = $self.conn.lock().await;
-        match &mut *guard {
+        let res = match &mut *guard {
             FtpConn::Plain($s) => $body,
             FtpConn::Tls($s) => $body,
+        };
+        if let Err(ref err) = res {
+            $self.record_err(err);
         }
+        res
     }};
 }
 
@@ -130,6 +127,10 @@ impl RemoteFs for FtpClient {
         }
     }
 
+    fn is_connected(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
     async fn home_dir(&self) -> CoreResult<RemotePath> {
         let pwd = with_ftp!(self, s => s.pwd().await).map_err(map_ftp_err)?;
         RemotePath::parse(&pwd).or_else(|_| Ok(RemotePath::root()))
@@ -139,6 +140,7 @@ impl RemoteFs for FtpClient {
         let target = Some(path.as_str());
         let (lines, is_mlsd) = with_ftp!(self, s => match s.mlsd(target).await {
             Ok(l) => Ok((l, true)),
+            Err(err) if is_disconnect_err(&err) => Err(err),
             Err(_) => s.list(target).await.map(|l| (l, false)),
         })
         .map_err(|e| map_path_err(path.as_str(), e))?;
@@ -220,7 +222,7 @@ impl RemoteFs for FtpClient {
             }
             let mut stream = s.retr_as_stream(path.as_str()).await?;
             let n = stream.read(&mut buf).await.map_err(FtpError::ConnectionError)?;
-            drop(stream);
+            let _ = s.abort(stream).await;
             Ok::<_, FtpError>(n)
         }.await)
         .map_err(|e| map_path_err(path.as_str(), e))?;
@@ -244,71 +246,65 @@ impl RemoteFs for FtpClient {
 
     async fn open_read(
         &self,
-        _path: &RemotePath,
-        _offset: u64,
+        path: &RemotePath,
+        offset: u64,
     ) -> CoreResult<Option<Box<dyn RemoteReader>>> {
-        // shortcut: uses per-chunk REST+RETR instead of holding control mutex across await; upgrade to dedicated FtpReader if FTP throughput becomes a bottleneck.
-        Ok(None)
+        let reader = FtpReader::open(
+            &self.bookmark,
+            self.secret.as_ref(),
+            Arc::clone(&self.host_keys),
+            path.as_str(),
+            offset,
+        )
+        .await?;
+        Ok(Some(Box::new(reader)))
     }
 
     async fn open_write(
         &self,
-        _path: &RemotePath,
-        _offset: u64,
+        path: &RemotePath,
+        offset: u64,
         _truncate: bool,
     ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
-        // shortcut: uses per-chunk REST+STOR; upgrade to persistent TransferStream writer when pipelining FTP uploads.
-        Ok(None)
+        let writer = FtpWriter::open(
+            &self.bookmark,
+            self.secret.as_ref(),
+            Arc::clone(&self.host_keys),
+            path.as_str(),
+            offset,
+        )
+        .await?;
+        Ok(Some(Box::new(writer)))
     }
 
     async fn close(&self) -> CoreResult<()> {
-        let _ = with_ftp!(self, s => s.quit().await);
+        self.alive.store(false, Ordering::Release);
+        self.keepalive.abort();
+        let mut guard = self.conn.lock().await;
+        guard.quit().await;
         Ok(())
     }
 }
 
-fn map_tls_err(bookmark: &Bookmark, err: FtpError, tofu: &super::tls::TofuOutcome) -> CoreError {
-    if let Ok(mut guard) = tofu.lock() {
-        match guard.take() {
-            Some(HostKeyStatus::Unknown { fingerprint }) => {
-                return CoreError::UnknownHostKey {
-                    host: bookmark.host.clone(),
-                    port: bookmark.port,
-                    fingerprint,
-                };
-            }
-            Some(HostKeyStatus::Mismatch { expected, actual }) => {
-                return CoreError::HostKeyMismatch {
-                    host: bookmark.host.clone(),
-                    port: bookmark.port,
-                    expected,
-                    actual,
-                };
-            }
-            _ => {}
-        }
-    }
-    map_ftp_err(err)
-}
+#[cfg(test)]
+mod tests {
+    use suppaftp::types::Response;
+    use suppaftp::{FtpError, Status};
 
-fn map_ftp_err(err: FtpError) -> CoreError {
-    CoreError::Connection {
-        message: err.to_string(),
-    }
-}
+    use super::super::stream::{is_disconnect_err, map_path_err};
 
-fn map_path_err(path: &str, err: FtpError) -> CoreError {
-    match &err {
-        FtpError::UnexpectedResponse(resp) if resp.status == Status::FileUnavailable => {
-            CoreError::NotFound {
-                path: path.to_string(),
-            }
-        }
-        FtpError::UnexpectedResponse(resp) if resp.status == Status::NotLoggedIn => {
-            CoreError::PermissionDenied {
-                path: path.to_string(),
-            }
-        }
-        _ => map_ftp_err(err),
+    #[test]
+    fn distinguishes_disconnect_from_permanent_ftp_errors() {
+        let drop_err =
+            FtpError::UnexpectedResponse(Response::new(Status::NotAvailable, b"421".to_vec()));
+        assert!(is_disconnect_err(&drop_err));
+        assert!(map_path_err("/a", drop_err).is_transient());
+
+        let rejected = FtpError::UnexpectedResponse(Response::new(
+            Status::CommandNotImplemented,
+            b"502".to_vec(),
+        ));
+        assert!(!is_disconnect_err(&rejected));
+        assert!(!map_path_err("/a", rejected).is_transient());
     }
 }

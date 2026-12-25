@@ -13,9 +13,13 @@ use crate::state::Toast;
 impl GravbayApp {
     pub(crate) fn sync_queue_session(&mut self) {
         let tab = self.tabs.active();
-        let bookmark_id = tab.bookmark.as_ref().map(|b| b.id.clone());
+        let bookmark = tab.bookmark.clone();
+        let bookmark_id = bookmark.as_ref().map(|b| b.id.clone());
         let fs = tab.fs.clone();
+        let factory = bookmark
+            .map(|bm| crate::reconnect::make_reconnect_factory(bm, Arc::clone(&self.host_keys)));
         self.transfer_queue.set_session(bookmark_id, fs);
+        self.transfer_queue.set_reconnect_factory(factory);
     }
 
     pub(crate) fn open_new_tab(&mut self, cx: &mut Context<Self>) {

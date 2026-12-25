@@ -188,6 +188,26 @@ async fn watch_loop(
 }
 
 pub(crate) async fn download_all(fs: &dyn RemoteFs, remote: &RemotePath) -> CoreResult<Vec<u8>> {
+    download_all_limited(fs, remote, None).await
+}
+
+fn check_byte_limit(current: usize, added: usize, max_bytes: Option<u64>) -> CoreResult<()> {
+    if let Some(limit) = max_bytes {
+        if (current.saturating_add(added) as u64) > limit {
+            return Err(CoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("file exceeds preview limit ({limit} bytes)"),
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn download_all_limited(
+    fs: &dyn RemoteFs,
+    remote: &RemotePath,
+    max_bytes: Option<u64>,
+) -> CoreResult<Vec<u8>> {
     let mut out = Vec::new();
     if let Some(mut reader) = fs.open_read(remote, 0).await? {
         loop {
@@ -195,6 +215,7 @@ pub(crate) async fn download_all(fs: &dyn RemoteFs, remote: &RemotePath) -> Core
             if chunk.is_empty() {
                 break;
             }
+            check_byte_limit(out.len(), chunk.len(), max_bytes)?;
             out.extend_from_slice(&chunk);
         }
         return Ok(out);
@@ -206,6 +227,7 @@ pub(crate) async fn download_all(fs: &dyn RemoteFs, remote: &RemotePath) -> Core
         if chunk.is_empty() {
             break;
         }
+        check_byte_limit(out.len(), chunk.len(), max_bytes)?;
         offset = offset.saturating_add(chunk.len() as u64);
         out.extend_from_slice(&chunk);
     }
@@ -314,5 +336,15 @@ mod tests {
         assert!(mgr.session_root.exists());
         mgr.cleanup();
         assert!(!mgr.session_root.exists());
+    }
+
+    #[test]
+    fn check_byte_limit_enforces_cap() {
+        use super::check_byte_limit;
+
+        assert!(check_byte_limit(10, 6, Some(16)).is_ok());
+        assert!(check_byte_limit(10, 7, Some(16)).is_err());
+        assert!(check_byte_limit(usize::MAX, 1, Some(16)).is_err());
+        assert!(check_byte_limit(1024, 1024, None).is_ok());
     }
 }

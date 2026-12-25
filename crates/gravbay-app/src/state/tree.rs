@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use gravbay_core::{RemoteEntry, RemotePath};
 
@@ -22,6 +23,12 @@ pub struct TreeRow {
     pub loading: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct TreeCache {
+    key: (u64, u64, bool, String),
+    rows: Arc<[TreeRow]>,
+}
+
 /// Caches expanded directory subtrees per tab without refetching unchanged folders.
 #[derive(Debug, Clone, Default)]
 pub struct FolderTreeState {
@@ -29,11 +36,14 @@ pub struct FolderTreeState {
     children: HashMap<RemotePath, Vec<RemoteEntry>>,
     loading: HashSet<RemotePath>,
     epoch: u64,
+    cache_rev: u64,
+    cache: Option<TreeCache>,
 }
 
 impl FolderTreeState {
     /// Collapse if expanded, otherwise mark expanded. Returns `true` if caller should fetch children.
     pub fn toggle_expand(&mut self, path: &RemotePath) -> bool {
+        self.cache_rev = self.cache_rev.wrapping_add(1);
         if self.expanded.remove(path) {
             return false;
         }
@@ -43,6 +53,7 @@ impl FolderTreeState {
 
     pub fn mark_loading(&mut self, path: &RemotePath) {
         self.loading.insert(path.clone());
+        self.cache_rev = self.cache_rev.wrapping_add(1);
     }
 
     pub fn epoch(&self) -> u64 {
@@ -60,22 +71,52 @@ impl FolderTreeState {
         }
         self.loading.remove(&path);
         self.children.insert(path, entries);
+        self.cache_rev = self.cache_rev.wrapping_add(1);
         true
     }
 
     pub fn clear_loading(&mut self, path: &RemotePath) {
         self.loading.remove(path);
+        self.cache_rev = self.cache_rev.wrapping_add(1);
     }
 
     /// Clear cached subtrees (e.g. when refreshing or switching server).
     pub fn clear(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.cache_rev = self.cache_rev.wrapping_add(1);
         self.expanded.clear();
         self.children.clear();
         self.loading.clear();
+        self.cache = None;
+    }
+
+    /// Return a cached `Arc<[TreeRow]>`, recomputing only when inputs or expansion state change.
+    pub fn flatten_visible_cached(
+        &mut self,
+        root_entries: &[RemoteEntry],
+        entries_rev: u64,
+        show_hidden: bool,
+        filter: &str,
+    ) -> Arc<[TreeRow]> {
+        let query = filter.trim().to_lowercase();
+        let key = (entries_rev, self.cache_rev, show_hidden, query.clone());
+        if let Some(cached) = self.cache.as_ref() {
+            if cached.key == key {
+                return Arc::clone(&cached.rows);
+            }
+        }
+        let mut out = Vec::new();
+        self.walk_level(root_entries, 0, show_hidden, &query, &mut out);
+        let rows: Arc<[TreeRow]> = Arc::from(out);
+        self.cache = Some(TreeCache {
+            key,
+            rows: Arc::clone(&rows),
+        });
+        rows
     }
 
     /// Flatten `root_entries` and any expanded cached subdirectories in display order.
+    #[cfg(test)]
     pub fn flatten_visible(
         &self,
         root_entries: &[RemoteEntry],

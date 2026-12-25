@@ -33,6 +33,8 @@ pub struct BookmarkFormInputs {
     pub region: Entity<InputState>,
     pub endpoint: Entity<InputState>,
     pub base_path: Entity<InputState>,
+    pub api_id: Entity<InputState>,
+    pub chat_id: Entity<InputState>,
 }
 
 /// Actions emitted by the bookmark modal.
@@ -46,12 +48,13 @@ pub struct BookmarkModalCallbacks {
     pub on_cancel: UiCallback,
 }
 
-const PROTOCOLS: [ProtocolKind; 5] = [
+const PROTOCOLS: [ProtocolKind; 6] = [
     ProtocolKind::Sftp,
     ProtocolKind::Ftp,
     ProtocolKind::Ftps,
     ProtocolKind::WebDav,
     ProtocolKind::S3,
+    ProtocolKind::Telegram,
 ];
 
 /// Render the centered bookmark editor dialog with monochrome obsidian segmented controls.
@@ -75,6 +78,7 @@ pub fn render_bookmark_modal(
                 ProtocolKind::Ftps => "proto-ftps",
                 ProtocolKind::WebDav => "proto-webdav",
                 ProtocolKind::S3 => "proto-s3",
+                ProtocolKind::Telegram => "proto-telegram",
             },
             kind.display_name(),
             active,
@@ -107,6 +111,14 @@ pub fn render_bookmark_modal(
         );
 
     form = match draft.protocol {
+        ProtocolKind::Telegram => form.child(
+            crate::components::bookmark_telegram_fields::render_telegram_fields(
+                p,
+                &inputs.api_id,
+                &inputs.password,
+                &inputs.chat_id,
+            ),
+        ),
         ProtocolKind::S3 => form
             .child(
                 div()

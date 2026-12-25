@@ -57,6 +57,10 @@ impl RemoteReader for S3Reader {
             };
             match stream.try_next().await {
                 Ok(Some(chunk)) => {
+                    // Fast path: return directly without staging in `self.buffer`.
+                    if chunk.len() <= max_len {
+                        return Ok(chunk.to_vec());
+                    }
                     self.buffer.clear();
                     self.buffer.extend_from_slice(&chunk);
                     self.cursor = 0;
@@ -78,6 +82,7 @@ impl RemoteReader for S3Reader {
         self.cursor = end;
         if self.cursor >= self.buffer.len() {
             self.buffer.clear();
+            self.buffer.shrink_to_fit();
             self.cursor = 0;
         }
         Ok(slice)

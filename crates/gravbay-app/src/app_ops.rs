@@ -50,6 +50,13 @@ pub(crate) fn spawn_connect(
                 app.show_toast(Toast::success("Connected to remote host"));
                 cx.notify();
             }
+            Err(CoreError::AuthRequired { reason, .. }) => {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.browser.loading = false;
+                    tab.status_text = reason;
+                }
+                app.open_telegram_login(bm_for_err, cx);
+            }
             Err(CoreError::UnknownHostKey {
                 host,
                 port,
@@ -165,6 +172,8 @@ pub(crate) fn spawn_list_dir(
     let Some(fs) = app.tabs.active().fs.clone() else {
         return;
     };
+    let bookmark = app.tabs.active().bookmark.clone();
+    let host_keys = Arc::clone(&app.host_keys);
     let rt = app.runtime.handle().clone();
     {
         let tab = app.tabs.active_mut();
@@ -177,13 +186,35 @@ pub(crate) fn spawn_list_dir(
 
     cx.spawn(async move |this, cx| {
         let path_for_req = path.clone();
-        let res = rt
-            .spawn(ops::list_dir(fs, path_for_req))
+        let (res, swapped) = rt
+            .spawn(crate::reconnect::run_with_reconnect(
+                fs,
+                bookmark,
+                host_keys,
+                move |client| {
+                    let p = path_for_req.clone();
+                    async move { ops::list_dir(client, p).await }
+                },
+            ))
             .await
-            .map_err(|err| CoreError::Connection {
-                message: err.to_string(),
-            })
-            .and_then(|r| r);
+            .unwrap_or_else(|err| {
+                (
+                    Err(CoreError::Connection {
+                        message: err.to_string(),
+                    }),
+                    None,
+                )
+            });
+        if let Some(fresh) = swapped {
+            let _ = this.update(cx, |app, _| {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.fs = Some(fresh);
+                }
+                if app.tabs.active_id() == tab_id {
+                    app.sync_queue_session();
+                }
+            });
+        }
         apply_listing(&this, cx, tab_id, path, push_history, res).await;
     })
     .detach();
@@ -199,6 +230,8 @@ pub(crate) fn spawn_tree_toggle(
     let Some(fs) = app.tabs.active().fs.clone() else {
         return;
     };
+    let bookmark = app.tabs.active().bookmark.clone();
+    let host_keys = Arc::clone(&app.host_keys);
     let need_fetch = app.tabs.active_mut().tree.toggle_expand(&path);
     if !need_fetch {
         cx.notify();
@@ -211,14 +244,34 @@ pub(crate) fn spawn_tree_toggle(
     let rt = app.runtime.handle().clone();
     cx.spawn(async move |this, cx| {
         let path_req = path.clone();
-        let res = rt
-            .spawn(ops::list_dir(fs, path_req))
+        let (res, swapped) = rt
+            .spawn(crate::reconnect::run_with_reconnect(
+                fs,
+                bookmark,
+                host_keys,
+                move |client| {
+                    let p = path_req.clone();
+                    async move { ops::list_dir(client, p).await }
+                },
+            ))
             .await
-            .map_err(|err| CoreError::Connection {
-                message: err.to_string(),
-            })
-            .and_then(|r| r);
+            .unwrap_or_else(|err| {
+                (
+                    Err(CoreError::Connection {
+                        message: err.to_string(),
+                    }),
+                    None,
+                )
+            });
         let _ = this.update(cx, |app, cx| {
+            if let Some(fresh) = swapped {
+                if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                    tab.fs = Some(fresh);
+                }
+                if app.tabs.active_id() == tab_id {
+                    app.sync_queue_session();
+                }
+            }
             if let Some(tab) = app.tabs.by_id_mut(tab_id) {
                 match res {
                     Ok(entries) => {

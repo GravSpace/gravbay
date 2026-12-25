@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod modal;
 pub mod preview;
 pub mod tabs;
+pub mod telegram;
 pub mod tree;
 
 pub use bookmarks::BookmarksState;

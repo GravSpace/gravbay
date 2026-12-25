@@ -1,8 +1,10 @@
 //! File browser state: entries, sorting, filtering, hidden files, and navigation history.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
 use gravbay_core::{RemoteEntry, RemotePath};
 
 /// Sortable columns in the browser details view.
@@ -36,8 +38,9 @@ pub struct BrowserState {
     pub current_path: RemotePath,
     pub path_input: String,
     pub editing_path: bool,
-    pub entries: Vec<RemoteEntry>,
-    pub visible_indices: Vec<usize>,
+    pub entries: Arc<Vec<RemoteEntry>>,
+    pub visible_indices: Arc<Vec<usize>>,
+    pub entries_rev: u64,
     pub selected_index: Option<usize>,
     pub selected_tree_entry: Option<RemoteEntry>,
     pub filter: String,
@@ -58,8 +61,9 @@ impl BrowserState {
             path_input: root.to_string(),
             current_path: root.clone(),
             editing_path: false,
-            entries: Vec::new(),
-            visible_indices: Vec::new(),
+            entries: Arc::new(Vec::new()),
+            visible_indices: Arc::new(Vec::new()),
+            entries_rev: 0,
             selected_index: None,
             selected_tree_entry: None,
             filter: String::new(),
@@ -91,7 +95,8 @@ impl BrowserState {
         self.current_path = path.clone();
         self.path_input = path.to_string();
         self.editing_path = false;
-        self.entries = entries;
+        self.entries = Arc::new(entries);
+        self.entries_rev = self.entries_rev.wrapping_add(1);
         self.selected_index = None;
         self.selected_tree_entry = None;
         self.loading = false;
@@ -101,6 +106,27 @@ impl BrowserState {
             self.history_pos = self.history.len() - 1;
         }
         self.recompute_visible();
+    }
+
+    /// Clear all loaded entries and reset selection.
+    pub fn clear(&mut self) {
+        self.entries = Arc::new(Vec::new());
+        self.visible_indices = Arc::new(Vec::new());
+        self.entries_rev = self.entries_rev.wrapping_add(1);
+        self.selected_index = None;
+        self.selected_tree_entry = None;
+    }
+
+    /// Update metadata for a single entry after an in-app save without refetching.
+    pub fn update_entry_meta(&mut self, path: &RemotePath, size: u64, modified: DateTime<Utc>) {
+        if let Some(entry) = Arc::make_mut(&mut self.entries)
+            .iter_mut()
+            .find(|e| &e.path == path)
+        {
+            entry.size = Some(size);
+            entry.modified = Some(modified);
+            self.entries_rev = self.entries_rev.wrapping_add(1);
+        }
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -210,7 +236,7 @@ impl BrowserState {
             }
         });
 
-        self.visible_indices = indices;
+        self.visible_indices = Arc::new(indices);
         if self
             .selected_index
             .is_some_and(|i| i >= self.visible_indices.len())

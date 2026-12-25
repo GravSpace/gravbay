@@ -31,6 +31,26 @@ pub enum CoreError {
         reason: String,
     },
 
+    /// Interactive authentication is required before the session can be used (e.g. Telegram OTP / 2FA).
+    #[error("interactive sign-in required for {target}: {reason}")]
+    AuthRequired {
+        /// Bookmark or account label.
+        target: String,
+        /// Short explanation shown before launching sign-in UI.
+        reason: String,
+    },
+
+    /// Server rejected the request permanently (non-transient HTTP/FTP status).
+    #[error("server rejected request for {path} ({status}): {message}")]
+    RemoteRejected {
+        /// Protocol status code (e.g. HTTP 405, 411, 423 or FTP 550/553).
+        status: u16,
+        /// Target remote path.
+        path: String,
+        /// Safe server diagnostic text.
+        message: String,
+    },
+
     /// Remote host key does not match the stored fingerprint.
     #[error("host key changed for {host}:{port} (expected {expected}, got {actual}). Confirm identity before continuing.")]
     HostKeyMismatch {

@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::components::UiCallback;
-use crate::icons::icon;
+use crate::icons::{icon, svg_icon};
 use crate::motion::{animate_fade, animate_fade_slide};
 use crate::theme::Palette;
 
@@ -27,6 +27,29 @@ pub struct ModalHeader {
 pub fn modal_shell(
     p: Palette,
     header: ModalHeader,
+    on_close: Option<UiCallback>,
+    body: impl IntoElement,
+    footer: impl IntoElement,
+) -> impl IntoElement {
+    modal_shell_inner(p, header, None, on_close, body, footer)
+}
+
+/// Variant of [`modal_shell`] accepting a bundled SVG asset path for the header glyph.
+pub fn modal_shell_svg(
+    p: Palette,
+    header: ModalHeader,
+    svg_path: &'static str,
+    on_close: Option<UiCallback>,
+    body: impl IntoElement,
+    footer: impl IntoElement,
+) -> impl IntoElement {
+    modal_shell_inner(p, header, Some(svg_path), on_close, body, footer)
+}
+
+fn modal_shell_inner(
+    p: Palette,
+    header: ModalHeader,
+    custom_svg: Option<&'static str>,
     on_close: Option<UiCallback>,
     body: impl IntoElement,
     footer: impl IntoElement,
@@ -70,8 +93,16 @@ pub fn modal_shell(
     }
 
     let mut head_row = div().flex().items_start().justify_between().gap(px(12.0));
-    if let Some(glyph) = header.glyph {
+    let header_icon = if let Some(path) = custom_svg {
         let tint = header.icon_color.unwrap_or(p.text_secondary);
+        Some(svg_icon(path, 16.0, tint).into_any_element())
+    } else {
+        header.glyph.map(|glyph| {
+            let tint = header.icon_color.unwrap_or(p.text_secondary);
+            icon(glyph, 16.0, tint).into_any_element()
+        })
+    };
+    if let Some(el) = header_icon {
         head_row = head_row.child(
             div()
                 .w(px(32.0))
@@ -84,7 +115,7 @@ pub fn modal_shell(
                 .bg(p.bg_pill_idle)
                 .border_1()
                 .border_color(p.border_subtle)
-                .child(icon(glyph, 16.0, tint)),
+                .child(el),
         );
     }
     head_row = head_row.child(title_col);
@@ -120,6 +151,7 @@ pub fn modal_shell(
     let backdrop = div()
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()

@@ -1,7 +1,5 @@
 //! Panel rendering builders and keyboard action handlers for `GravbayApp`.
 
-use std::collections::HashSet;
-
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::{
     div, px, Context, ExternalPaths, InteractiveElement, IntoElement, ParentElement, Styled,
@@ -110,53 +108,45 @@ impl GravbayApp {
         )
     }
 
-    pub(crate) fn connected_bookmark_ids(&self) -> HashSet<String> {
-        self.tabs
-            .tabs()
-            .iter()
-            .filter(|t| t.fs.is_some())
-            .filter_map(|t| t.bookmark.as_ref().map(|b| b.id.clone()))
-            .collect()
-    }
-
     pub(crate) fn build_sidebar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let active_connected_id = self
-            .tabs
-            .active()
-            .fs
-            .as_ref()
-            .and_then(|_| self.tabs.active().bookmark.as_ref().map(|b| b.id.as_str()));
-        let connected_ids = self.connected_bookmark_ids();
+        let home_active = self.tabs.active().fs.is_none();
+        let conn_states = self.tabs.bookmark_conn_states();
         render_sidebar(
             p,
             &self.bookmarks.config.bookmarks,
             self.bookmarks.selected_id.as_deref(),
-            active_connected_id,
-            &connected_ids,
+            home_active,
+            &conn_states,
             SidebarCallbacks {
                 on_home: on_view(cx, |this, _, cx| {
-                    let tab = this.tabs.active_mut();
-                    tab.fs = None;
-                    tab.bookmark = None;
-                    tab.browser.clear();
-                    tab.status_text = "Ready".to_string();
+                    let prev_fs = {
+                        let tab = this.tabs.active_mut();
+                        tab.bookmark = None;
+                        tab.session_lost = false;
+                        tab.browser.clear();
+                        tab.status_text = "Ready".to_string();
+                        tab.fs.take()
+                    };
+                    if let Some(fs) = prev_fs {
+                        this.runtime.handle().spawn(async move {
+                            let _ = fs.close().await;
+                        });
+                    }
+                    this.sync_queue_session();
                     this.close_preview(cx);
                 }),
                 on_select: on_view_arg(cx, |this, id, _, cx| {
                     this.bookmarks.selected_id = Some(id);
                     cx.notify();
                 }),
-                on_connect: on_view_arg(cx, |this, id, _, cx| {
-                    if let Some(bm) = this
-                        .bookmarks
-                        .config
-                        .bookmarks
-                        .iter()
-                        .find(|b| b.id == id)
-                        .cloned()
-                    {
-                        spawn_connect(this, bm, cx);
-                    }
+                on_connect: on_view_arg(cx, |this, id: String, _, cx| {
+                    this.focus_or_connect_bookmark(&id, cx);
+                }),
+                on_reconnect: on_view_arg(cx, |this, id: String, _, cx| {
+                    this.focus_or_connect_bookmark(&id, cx);
+                }),
+                on_disconnect: on_view_arg(cx, |this, id: String, _, cx| {
+                    this.disconnect_bookmark(&id, cx);
                 }),
                 on_connect_new_tab: on_view_arg(cx, |this, id, _, cx| {
                     if let Some(bm) = this

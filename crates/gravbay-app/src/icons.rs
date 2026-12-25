@@ -10,6 +10,10 @@ use gravbay_core::{EntryKind, ProtocolKind, RemoteEntry};
 pub const BRAND_LOGO_PATH: &str = "brand/gravbay-128.png";
 const BRAND_LOGO_BYTES: &[u8] = include_bytes!("../../../assets/icons/png/gravbay-128.png");
 
+/// Embedded Iconsax Linear `send-2` mark used for Telegram Drive.
+pub const TELEGRAM_ICON_PATH: &str = "icons/telegram.svg";
+const TELEGRAM_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/svg/telegram.svg");
+
 icon_assets!(
     ExtraIcons,
     [
@@ -63,6 +67,9 @@ impl AssetSource for GravbayAssets {
         if path == BRAND_LOGO_PATH {
             return Ok(Some(Cow::Borrowed(BRAND_LOGO_BYTES)));
         }
+        if path == TELEGRAM_ICON_PATH {
+            return Ok(Some(Cow::Borrowed(TELEGRAM_ICON_BYTES)));
+        }
         if let Ok(Some(bytes)) = ExtraIcons.load(path) {
             return Ok(Some(bytes));
         }
@@ -75,6 +82,9 @@ impl AssetSource for GravbayAssets {
         if BRAND_LOGO_PATH.starts_with(path) {
             items.push(BRAND_LOGO_PATH.into());
         }
+        if TELEGRAM_ICON_PATH.starts_with(path) {
+            items.push(TELEGRAM_ICON_PATH.into());
+        }
         Ok(items)
     }
 }
@@ -83,6 +93,32 @@ impl AssetSource for GravbayAssets {
 pub fn icon(name: IconName, size: f32, color: Rgba) -> impl IntoElement {
     svg()
         .path(name.path())
+        .flex_shrink_0()
+        .size(px(size))
+        .text_color(color)
+}
+
+/// Render a custom bundled SVG asset path at an explicit pixel size and color.
+pub fn svg_icon(path: &'static str, size: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path(path)
+        .flex_shrink_0()
+        .size(px(size))
+        .text_color(color)
+}
+
+/// Return the SVG asset path for a remote protocol (custom Iconsax mark for Telegram).
+pub fn protocol_icon_path(kind: ProtocolKind) -> SharedString {
+    match kind {
+        ProtocolKind::Telegram => SharedString::from(TELEGRAM_ICON_PATH),
+        other => protocol_icon(other).path(),
+    }
+}
+
+/// Render a protocol icon, using the bundled Iconsax mark for Telegram Drive.
+pub fn protocol_glyph(kind: ProtocolKind, size: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path(protocol_icon_path(kind))
         .flex_shrink_0()
         .size(px(size))
         .text_color(color)
@@ -151,6 +187,13 @@ mod tests {
             .flatten()
             .unwrap_or_default();
         assert!(logo.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        let tg = GravbayAssets
+            .load(TELEGRAM_ICON_PATH)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        assert!(std::str::from_utf8(&tg).unwrap_or_default().contains("<svg"));
 
         for name in [
             IconName::Activity,

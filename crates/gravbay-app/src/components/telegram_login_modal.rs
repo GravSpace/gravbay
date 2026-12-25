@@ -7,9 +7,10 @@ use gpui_kit::{
 };
 
 use crate::components::modal_ui::{
-    dialog_btn, field_row, modal_shell, password_field_row, ModalHeader,
+    dialog_btn, field_row, modal_shell_svg, password_field_row, ModalHeader,
 };
 use crate::components::UiCallback;
+use crate::icons::TELEGRAM_ICON_PATH;
 use crate::motion::animate_spin_icon;
 use crate::state::telegram::{TelegramAuthDraft, TelegramAuthStep};
 use crate::theme::Palette;
@@ -111,17 +112,18 @@ pub fn render_telegram_login_modal(
         dialog_btn(p, "tg-login-submit", action_label, true, false, on_submit).into_any_element()
     };
 
-    modal_shell(
+    modal_shell_svg(
         p,
         ModalHeader {
             title: "Sign in to Telegram Drive",
             subtitle: Some(SharedString::from(subtitle)),
-            glyph: Some(IconName::Send),
+            glyph: None,
             icon_color: Some(p.text_primary),
             width: 440.0,
             reduce_motion,
             anim_id: "tg-login",
         },
+        TELEGRAM_ICON_PATH,
         None,
         body,
         div()

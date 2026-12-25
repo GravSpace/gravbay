@@ -139,6 +139,30 @@ pub fn connected_badge(p: Palette, label: &'static str) -> impl IntoElement {
     } else {
         gpui_kit::rgba(0x16794B38)
     };
+    status_pill(label, p.status_success, tint, border)
+}
+
+/// Compact tonal pill badge indicating a dropped/disconnected remote session.
+pub fn disconnected_badge(p: Palette, label: &'static str) -> impl IntoElement {
+    let tint = if p.is_dark {
+        gpui_kit::rgba(0xFFB4AB22)
+    } else {
+        gpui_kit::rgba(0xBA1A1A16)
+    };
+    let border = if p.is_dark {
+        gpui_kit::rgba(0xFFB4AB44)
+    } else {
+        gpui_kit::rgba(0xBA1A1A36)
+    };
+    status_pill(label, p.status_error, tint, border)
+}
+
+fn status_pill(
+    label: &'static str,
+    fg: gpui_kit::Rgba,
+    tint: gpui_kit::Rgba,
+    border: gpui_kit::Rgba,
+) -> impl IntoElement {
     div()
         .flex_shrink_0()
         .h(px(18.0))
@@ -150,18 +174,12 @@ pub fn connected_badge(p: Palette, label: &'static str) -> impl IntoElement {
         .bg(tint)
         .border_1()
         .border_color(border)
-        .child(
-            div()
-                .w(px(5.0))
-                .h(px(5.0))
-                .rounded(px(3.0))
-                .bg(p.status_success),
-        )
+        .child(div().w(px(5.0)).h(px(5.0)).rounded(px(3.0)).bg(fg))
         .child(
             div()
                 .text_size(px(10.0))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(p.status_success)
+                .text_color(fg)
                 .child(label),
         )
 }

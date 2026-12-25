@@ -6,8 +6,9 @@ use chrono::{DateTime, Utc};
 use gravbay_core::{CoreError, CoreResult, EntryKind, RemoteEntry, RemotePath};
 use serde::{Deserialize, Serialize};
 
+use super::caption::parse_caption;
+
 pub(super) const MANIFEST_FILENAME: &str = "gravbay_index.json";
-pub(super) const CAPTION_PREFIX: &str = "gravbay:v1 ";
 
 /// One uploaded Telegram message chunk belonging to a virtual file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,16 +25,6 @@ pub(super) struct DriveFileMeta {
     #[serde(default)]
     pub(super) modified_unix: Option<i64>,
     pub(super) parts: Vec<DrivePart>,
-}
-
-/// Structured caption header stored alongside every uploaded file part for recovery.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct CaptionMeta {
-    pub(super) path: String,
-    pub(super) size: u64,
-    pub(super) part: u32,
-    pub(super) parts: u32,
-    pub(super) part_size: u64,
 }
 
 /// Serialized virtual filesystem index stored as a pinned `gravbay_index.json` document.
@@ -71,21 +62,11 @@ impl DriveIndex {
         })
     }
 
-    pub(super) fn format_caption(meta: &CaptionMeta) -> String {
-        let json = serde_json::to_string(meta).unwrap_or_default();
-        format!("{CAPTION_PREFIX}{json}")
-    }
-
-    pub(super) fn parse_caption(text: &str) -> Option<CaptionMeta> {
-        let rest = text.trim().strip_prefix(CAPTION_PREFIX)?;
-        serde_json::from_str(rest).ok()
-    }
-
     /// Rebuild a virtual index from scanned `(message_id, caption_text)` pairs.
     pub(super) fn rebuild_from_captions(messages: &[(i32, String)]) -> Self {
         let mut idx = Self::default();
         for (msg_id, text) in messages {
-            let Some(meta) = Self::parse_caption(text) else {
+            let Some(meta) = parse_caption(text) else {
                 continue;
             };
             let Ok(path) = RemotePath::parse(&meta.path) else {
@@ -320,7 +301,8 @@ impl DriveIndex {
 mod tests {
     use gravbay_core::RemotePath;
 
-    use super::{CaptionMeta, DriveFileMeta, DriveIndex, DrivePart};
+    use super::{DriveFileMeta, DriveIndex, DrivePart};
+    use crate::telegram::caption::{format_caption_message, CaptionMeta};
 
     #[test]
     fn mkdir_upsert_list_rename_and_remove_work() {
@@ -355,20 +337,15 @@ mod tests {
 
     #[test]
     fn caption_roundtrip_and_multipart_rebuild() {
-        let c0 = DriveIndex::format_caption(&CaptionMeta {
+        let c0 = format_caption_message(&CaptionMeta {
             path: "/Videos/movie.mkv".to_string(),
             size: 5_000,
             part: 0,
             parts: 2,
             part_size: 3_000,
-        });
-        let c1 = DriveIndex::format_caption(&CaptionMeta {
-            path: "/Videos/movie.mkv".to_string(),
-            size: 5_000,
-            part: 1,
-            parts: 2,
-            part_size: 2_000,
-        });
+        })
+        .text;
+        let c1 = r#"gravbay:v1 {"path":"/Videos/movie.mkv","size":5000,"part":1,"parts":2,"part_size":2000}"#.to_string();
         let idx = DriveIndex::rebuild_from_captions(&[(102, c1), (101, c0)]);
         let meta = idx.files.get("/Videos/movie.mkv");
         assert!(meta.is_some());

@@ -179,7 +179,7 @@ async fn load_or_rebuild_index(
     let mut msgs = client.iter_messages(peer);
     while let Some(msg) = msgs.next().await.map_err(map_inv_err)? {
         let text = msg.text();
-        if text.starts_with("gravbay:v1 ") {
+        if super::caption::parse_caption(text).is_some() {
             captions.push((msg.id(), text.to_string()));
         }
     }

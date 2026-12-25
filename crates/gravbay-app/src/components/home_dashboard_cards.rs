@@ -9,11 +9,12 @@ use gpui_kit::{
 };
 use gravbay_core::{Bookmark, ProtocolKind};
 
-use crate::components::chrome_ui::connected_badge;
+use crate::components::chrome_ui::{connected_badge, disconnected_badge};
 use crate::components::home_dashboard::DashboardCallbacks;
 use crate::components::sidebar_helpers::bookmark_subtitle;
 use crate::components::UiCallback;
-use crate::icons::{icon, protocol_icon};
+use crate::icons::{icon, protocol_glyph};
+use crate::state::tabs::BookmarkConnState;
 use crate::theme::Palette;
 
 pub(crate) fn section_label(p: Palette, title: &'static str) -> impl IntoElement {
@@ -86,9 +87,11 @@ pub(crate) fn kpi_card(
 pub(crate) fn server_card(
     p: Palette,
     bm: &Bookmark,
-    is_live: bool,
+    conn_state: BookmarkConnState,
     cb: Rc<DashboardCallbacks>,
 ) -> impl IntoElement {
+    let is_live = conn_state.is_connected();
+    let is_dropped = conn_state.is_disconnected();
     let id_conn = bm.id.clone();
     let id_tab = bm.id.clone();
     let id_edit = bm.id.clone();
@@ -96,6 +99,17 @@ pub(crate) fn server_card(
     let cb_tab = cb.clone();
     let cb_edit = cb;
     let subtitle = bookmark_subtitle(bm);
+    let border = if is_live {
+        p.border_pill_active
+    } else if is_dropped {
+        if p.is_dark {
+            gpui_kit::rgba(0xFFB4AB44)
+        } else {
+            gpui_kit::rgba(0xBA1A1A36)
+        }
+    } else {
+        p.border_subtle
+    };
 
     div()
         .w(px(292.0))
@@ -106,11 +120,7 @@ pub(crate) fn server_card(
         .rounded(px(18.0))
         .bg(p.bg_surface)
         .border_1()
-        .border_color(if is_live {
-            p.border_pill_active
-        } else {
-            p.border_subtle
-        })
+        .border_color(border)
         .child(
             div()
                 .flex()
@@ -134,14 +144,18 @@ pub(crate) fn server_card(
                                 .rounded(px(10.0))
                                 .bg(if is_live {
                                     p.primary_container
+                                } else if is_dropped {
+                                    p.error_container
                                 } else {
                                     p.bg_input
                                 })
-                                .child(icon(
-                                    protocol_icon(bm.protocol),
+                                .child(protocol_glyph(
+                                    bm.protocol,
                                     16.0,
                                     if is_live {
                                         p.on_primary_container
+                                    } else if is_dropped {
+                                        p.status_error
                                     } else {
                                         p.text_secondary
                                     },
@@ -170,10 +184,14 @@ pub(crate) fn server_card(
                                 ),
                         ),
                 )
-                .child(if is_live {
-                    connected_badge(p, "Live").into_any_element()
-                } else {
-                    div().into_any_element()
+                .child(match conn_state {
+                    BookmarkConnState::Connected { .. } => {
+                        connected_badge(p, "Live").into_any_element()
+                    }
+                    BookmarkConnState::Disconnected => {
+                        disconnected_badge(p, "Offline").into_any_element()
+                    }
+                    BookmarkConnState::Idle => div().into_any_element(),
                 }),
         )
         .child(
@@ -184,7 +202,11 @@ pub(crate) fn server_card(
                 .child(card_action_btn(
                     p,
                     SharedString::from(format!("dc-conn-{}", bm.id)),
-                    if is_live { "Open" } else { "Connect" },
+                    match conn_state {
+                        BookmarkConnState::Connected { .. } => "Open",
+                        BookmarkConnState::Disconnected => "Reconnect",
+                        BookmarkConnState::Idle => "Connect",
+                    },
                     true,
                     move |w, cx| (cb_conn.on_connect)(id_conn.clone(), w, cx),
                 ))

@@ -13,8 +13,24 @@ use crate::app_ops::spawn_list_dir;
 use crate::state::{ActiveModal, BookmarkDraft, TextPromptKind};
 
 impl GravbayApp {
+    fn modal_blocks_action(&self, cx: &mut Context<Self>) -> bool {
+        if self.modal.is_some() {
+            cx.propagate();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn attach_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(|this, _: &ToggleCommandPalette, w, cx| {
+            if matches!(this.modal, Some(ActiveModal::CommandPalette { .. })) {
+                this.close_modal_and_refocus(w, cx);
+                return;
+            }
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.open_prompt(
                 ActiveModal::CommandPalette {
                     query: String::new(),
@@ -26,14 +42,23 @@ impl GravbayApp {
             );
         }))
         .on_action(cx.listener(|this, _: &ToggleHiddenFiles, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.tabs.active_mut().browser.toggle_hidden();
             cx.notify();
         }))
         .on_action(cx.listener(|this, _: &RefreshDir, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             let path = this.tabs.active().browser.current_path.clone();
             spawn_list_dir(this, path, false, cx);
         }))
         .on_action(cx.listener(|this, _: &NewFolder, w, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if this.tabs.active().fs.is_some() {
                 this.open_prompt(
                     ActiveModal::TextPrompt {
@@ -47,15 +72,34 @@ impl GravbayApp {
             }
         }))
         .on_action(cx.listener(|this, _: &NewBookmark, w, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.open_bookmark_form(BookmarkDraft::empty(), w, cx);
         }))
-        .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_new_tab(cx)))
+        .on_action(cx.listener(|this, _: &NewTab, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
+            this.open_new_tab(cx);
+        }))
         .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             let id = this.tabs.active_id();
             this.close_tab(id, cx);
         }))
-        .on_action(cx.listener(|this, _: &EditSelected, _, cx| this.start_remote_edit(cx)))
+        .on_action(cx.listener(|this, _: &EditSelected, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
+            this.start_remote_edit(cx);
+        }))
         .on_action(cx.listener(|this, _: &SavePreview, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if this.preview.as_ref().is_some_and(|p| p.editing) {
                 this.save_active_preview(cx);
             } else {
@@ -75,6 +119,9 @@ impl GravbayApp {
             }
         }))
         .on_action(cx.listener(|this, _: &CopyRemotePath, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.copy_selected_path(cx);
             cx.notify();
         }))
@@ -95,9 +142,15 @@ impl GravbayApp {
             this.paste_clipboard_here(cx);
         }))
         .on_action(cx.listener(|this, _: &CopyToTabs, w, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.open_copy_to_modal(None, w, cx);
         }))
         .on_action(cx.listener(|this, _: &ToggleTreeView, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             let tab = this.tabs.active_mut();
             tab.view_mode = match tab.view_mode {
                 crate::state::tree::BrowserViewMode::List => {
@@ -111,10 +164,16 @@ impl GravbayApp {
         }))
         .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| this.toggle_theme(cx)))
         .on_action(cx.listener(|this, _: &ToggleTransferPanel, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.transfer_panel_open = !this.transfer_panel_open;
             cx.notify();
         }))
         .on_action(cx.listener(|this, _: &RenameSelected, w, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
                 this.open_prompt(
                     ActiveModal::TextPrompt {
@@ -128,6 +187,9 @@ impl GravbayApp {
             }
         }))
         .on_action(cx.listener(|this, _: &DeleteSelected, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
                 this.modal = Some(ActiveModal::ConfirmDelete {
                     is_dir: entry.is_dir(),
@@ -138,24 +200,39 @@ impl GravbayApp {
             }
         }))
         .on_action(cx.listener(|this, _: &GoBack, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if let Some(path) = this.tabs.active_mut().browser.go_back() {
                 spawn_list_dir(this, path, false, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &GoForward, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if let Some(path) = this.tabs.active_mut().browser.go_forward() {
                 spawn_list_dir(this, path, false, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.tabs.active_mut().browser.move_selection(1);
             cx.notify();
         }))
         .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             this.tabs.active_mut().browser.move_selection(-1);
             cx.notify();
         }))
         .on_action(cx.listener(|this, _: &OpenSelected, _, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
                 if entry.is_dir() {
                     spawn_list_dir(this, entry.path, true, cx);

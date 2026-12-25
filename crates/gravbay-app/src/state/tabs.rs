@@ -3,6 +3,7 @@
 //! `shortcut:` Dragging a tab out into a new OS window is deferred post-beta;
 //! beta supports open, switch, and close within one window.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gravbay_core::{Bookmark, RemoteFs};
@@ -10,11 +11,43 @@ use gravbay_core::{Bookmark, RemoteFs};
 use crate::state::tree::{BrowserViewMode, FolderTreeState};
 use crate::state::BrowserState;
 
+/// Connection status of a single tab's remote session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabConnState {
+    Idle,
+    Connected,
+    Disconnected,
+}
+
+/// Aggregate connection status of a bookmark across all open tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkConnState {
+    Idle,
+    Connected { active: bool },
+    Disconnected,
+}
+
+impl BookmarkConnState {
+    pub fn is_connected(self) -> bool {
+        matches!(self, Self::Connected { .. })
+    }
+
+    pub fn is_active_connected(self) -> bool {
+        matches!(self, Self::Connected { active: true })
+    }
+
+    pub fn is_disconnected(self) -> bool {
+        matches!(self, Self::Disconnected)
+    }
+}
+
 /// One independent connection tab holding its own session and browser state.
 pub struct SessionTab {
     pub id: u64,
     pub bookmark: Option<Bookmark>,
     pub fs: Option<Arc<dyn RemoteFs>>,
+    /// Set when a backend drops or a retried request fails, covering stateless HTTP protocols too.
+    pub session_lost: bool,
     pub browser: BrowserState,
     pub tree: FolderTreeState,
     pub view_mode: BrowserViewMode,
@@ -27,10 +60,19 @@ impl SessionTab {
             id,
             bookmark: None,
             fs: None,
+            session_lost: false,
             browser: BrowserState::new(show_hidden),
             tree: FolderTreeState::default(),
             view_mode: BrowserViewMode::List,
             status_text: "Ready".to_string(),
+        }
+    }
+
+    pub fn conn_state(&self) -> TabConnState {
+        match self.fs.as_ref() {
+            None => TabConnState::Idle,
+            Some(fs) if self.session_lost || !fs.is_connected() => TabConnState::Disconnected,
+            Some(_) => TabConnState::Connected,
         }
     }
 
@@ -119,7 +161,97 @@ impl TabManager {
         }
         removed.fs
     }
+
+    /// Close every tab associated with `bookmark_id`, returning their sessions for async close.
+    pub fn close_bookmark_tabs(
+        &mut self,
+        bookmark_id: &str,
+        show_hidden: bool,
+    ) -> Vec<Arc<dyn RemoteFs>> {
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|t| t.bookmark.as_ref().is_some_and(|b| b.id == bookmark_id))
+            .map(|t| t.id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| self.close_tab(id, show_hidden))
+            .collect()
+    }
+
+    /// Return the best open tab ID for `bookmark_id`, preferring a live connected tab.
+    pub fn find_tab_by_bookmark(&self, bookmark_id: &str) -> Option<u64> {
+        self.tabs
+            .iter()
+            .find(|t| {
+                t.bookmark.as_ref().is_some_and(|b| b.id == bookmark_id)
+                    && t.conn_state() == TabConnState::Connected
+            })
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .find(|t| t.bookmark.as_ref().is_some_and(|b| b.id == bookmark_id))
+            })
+            .map(|t| t.id)
+    }
+
+    /// Derive connection state per bookmark ID across all open tabs.
+    pub fn bookmark_conn_states(&self) -> HashMap<String, BookmarkConnState> {
+        let mut states: HashMap<String, BookmarkConnState> = HashMap::new();
+        for tab in &self.tabs {
+            let Some(bm) = tab.bookmark.as_ref() else {
+                continue;
+            };
+            let next = match tab.conn_state() {
+                TabConnState::Connected => BookmarkConnState::Connected {
+                    active: tab.id == self.active_id,
+                },
+                TabConnState::Disconnected => BookmarkConnState::Disconnected,
+                TabConnState::Idle => continue,
+            };
+            states
+                .entry(bm.id.clone())
+                .and_modify(|cur| *cur = merge_bookmark_state(*cur, next))
+                .or_insert(next);
+        }
+        states
+    }
+
+    /// Flip `session_lost` on any tab whose underlying transport reported disconnection.
+    pub fn sync_disconnected_states(&mut self) -> bool {
+        let mut changed = false;
+        for tab in &mut self.tabs {
+            if !tab.session_lost
+                && tab.fs.as_ref().is_some_and(|fs| !fs.is_connected())
+            {
+                tab.session_lost = true;
+                tab.status_text = "Disconnected".to_string();
+                changed = true;
+            }
+        }
+        changed
+    }
 }
+
+fn merge_bookmark_state(a: BookmarkConnState, b: BookmarkConnState) -> BookmarkConnState {
+    match (a, b) {
+        (BookmarkConnState::Connected { active: true }, _)
+        | (_, BookmarkConnState::Connected { active: true }) => {
+            BookmarkConnState::Connected { active: true }
+        }
+        (BookmarkConnState::Connected { .. }, _) | (_, BookmarkConnState::Connected { .. }) => {
+            BookmarkConnState::Connected { active: false }
+        }
+        (BookmarkConnState::Disconnected, _) | (_, BookmarkConnState::Disconnected) => {
+            BookmarkConnState::Disconnected
+        }
+        _ => BookmarkConnState::Idle,
+    }
+}
+
+#[cfg(test)]
+#[path = "tabs_conn_tests.rs"]
+mod tabs_conn_tests;
 
 #[cfg(test)]
 mod tests {

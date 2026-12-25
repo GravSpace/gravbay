@@ -22,6 +22,9 @@ use super::stream::{SftpReader, SftpWriter};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const KEEPALIVE_MAX: usize = 3;
+const SFTP_REQUEST_TIMEOUT_SECS: u64 = 120;
+const SFTP_MAX_CONCURRENT_READS: usize = 8;
+const SFTP_MAX_CONCURRENT_WRITES: usize = 8;
 
 fn build_ssh_config() -> client::Config {
     client::Config {
@@ -30,6 +33,15 @@ fn build_ssh_config() -> client::Config {
         keepalive_max: KEEPALIVE_MAX,
         nodelay: true,
         ..client::Config::default()
+    }
+}
+
+fn build_sftp_config() -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        request_timeout_secs: SFTP_REQUEST_TIMEOUT_SECS,
+        max_concurrent_reads: SFTP_MAX_CONCURRENT_READS,
+        max_concurrent_writes: SFTP_MAX_CONCURRENT_WRITES,
+        ..russh_sftp::client::Config::default()
     }
 }
 
@@ -89,7 +101,7 @@ impl SftpClient {
             .map_err(|err| CoreError::Connection {
                 message: format!("server refused SFTP subsystem: {err}"),
             })?;
-        let sftp = SftpSession::new(channel.into_stream())
+        let sftp = SftpSession::new_with_config(channel.into_stream(), build_sftp_config())
             .await
             .map_err(|err| CoreError::Connection {
                 message: format!("failed to initialize SFTP session: {err}"),
@@ -291,7 +303,7 @@ pub(super) fn map_sftp_err(path: &str, err: russh_sftp::client::error::Error) ->
 
 #[cfg(test)]
 mod tests {
-    use super::build_ssh_config;
+    use super::{build_sftp_config, build_ssh_config};
 
     #[test]
     fn ssh_config_enables_keepalive_without_idle_self_drop() {
@@ -300,5 +312,13 @@ mod tests {
         assert!(cfg.keepalive_interval.is_some());
         assert!(cfg.keepalive_max > 0);
         assert!(cfg.nodelay);
+    }
+
+    #[test]
+    fn sftp_config_uses_generous_request_timeout_for_slow_links() {
+        let cfg = build_sftp_config();
+        assert!(cfg.request_timeout_secs >= 120);
+        assert!(cfg.max_concurrent_reads > 0 && cfg.max_concurrent_reads <= 8);
+        assert!(cfg.max_concurrent_writes > 0 && cfg.max_concurrent_writes <= 8);
     }
 }

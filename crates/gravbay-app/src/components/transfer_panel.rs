@@ -1,22 +1,22 @@
-//! Collapsible bottom transfer queue panel with 4 px Signal Amber progress bars.
+//! Collapsible bottom transfer queue panel with tonal summary header and virtualized rows.
 
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    div, px, uniform_list, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled,
+    div, px, relative, rgba, uniform_list, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Rgba, StatefulInteractiveElement, Styled,
 };
 use gravbay_core::entry::format_bytes;
-use gravbay_transfer::{
-    format_eta, Direction, QueueSnapshot, TransferId, TransferJob, TransferState,
-};
+use gravbay_transfer::{format_eta, QueueSnapshot, TransferId, TransferState, TransferSummary};
 
+use crate::components::transfer_row::{render_job_row, RowCallbacks};
 use crate::components::{ArgCallback, UiCallback};
 use crate::icons::icon;
 use crate::theme::Palette;
 
-const ROW_HEIGHT: f32 = 44.0;
+const PANEL_HEIGHT: f32 = 224.0;
+const HEADER_HEIGHT: f32 = 40.0;
 
 /// Actions emitted by rows and header controls inside the transfer queue panel.
 pub struct TransferPanelCallbacks {
@@ -28,7 +28,7 @@ pub struct TransferPanelCallbacks {
     pub on_collapse: UiCallback,
 }
 
-/// Render the collapsible bottom transfer drawer (`DESIGN.md` §6–§7).
+/// Render the collapsible bottom transfer drawer.
 pub fn render_transfer_panel(
     p: Palette,
     snapshot: &QueueSnapshot,
@@ -36,372 +36,284 @@ pub fn render_transfer_panel(
     cb: TransferPanelCallbacks,
 ) -> impl IntoElement {
     let summary = &snapshot.summary;
-    let header_meta = if summary.active_count > 0 || summary.queued_count > 0 {
-        let eta = summary
-            .eta_seconds
-            .map(|s| format!(" · ETA {}", format_eta(s)))
-            .unwrap_or_default();
-        format!(
-            "{} active · {} queued · {}/s{eta}",
-            summary.active_count,
-            summary.queued_count,
-            format_bytes(summary.bytes_per_sec)
+    let has_active = summary.active_count > 0 || summary.queued_count > 0;
+    let has_clearable = snapshot.jobs.iter().any(|j| {
+        matches!(
+            j.state,
+            TransferState::Completed | TransferState::Skipped | TransferState::Cancelled
         )
-    } else if summary.failed_count > 0 {
-        format!("{} failed · ready to retry", summary.failed_count)
-    } else {
-        format!("{} item(s)", snapshot.jobs.len())
-    };
+    });
 
     let mut panel = div()
-        .h(px(208.0))
+        .w_full()
+        .h(px(PANEL_HEIGHT))
         .flex()
         .flex_col()
         .border_t_1()
-        .border_color(p.border_subtle)
+        .border_color(p.border)
         .bg(p.bg_window)
-        .child(
-            div()
-                .h(px(36.0))
-                .px(px(14.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .border_b_1()
-                .border_color(p.border_subtle)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .child("Transfer queue"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(p.text_secondary)
-                                .child(header_meta),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(small_btn(p, "tr-clear", "Clear done", cb.on_clear))
-                        .child(small_btn(p, "tr-hide", "Hide", cb.on_collapse)),
-                ),
-        );
-
-    if summary.total_bytes > 0 && (summary.active_count > 0 || summary.queued_count > 0) {
-        panel = panel.child(progress_bar(
+        .child(render_header(
             p,
-            summary.progress(),
-            p.signal_amber,
-            false,
+            summary,
+            snapshot.jobs.len(),
+            has_active,
+            has_clearable,
+            cb.on_clear,
+            cb.on_collapse,
         ));
+
+    if has_active && summary.total_bytes > 0 {
+        let pct = (summary.progress().clamp(0.0, 1.0) * 100.0).max(0.0);
+        panel = panel.child(
+            div().w_full().h(px(3.0)).bg(p.bg_hover).child(
+                div()
+                    .h_full()
+                    .w(relative(pct / 100.0))
+                    .bg(p.signal_amber),
+            ),
+        );
     }
 
     if snapshot.jobs.is_empty() {
         return panel.child(
             div()
                 .flex_1()
+                .w_full()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
-                .text_color(p.text_secondary)
-                .child("Drop files onto the browser or use Upload / Download to start a transfer."),
-        );
-    }
-
-    let on_pause = Rc::new(cb.on_pause);
-    let on_resume = Rc::new(cb.on_resume);
-    let on_retry = Rc::new(cb.on_retry);
-    let on_cancel = Rc::new(cb.on_cancel);
-    let jobs = Rc::new(snapshot.jobs.clone());
-    let count = jobs.len();
-
-    let list = div()
-        .id("tr-scroll")
-        .flex_1()
-        .min_h(px(0.0))
-        .w_full()
-        .child(
-            uniform_list("gravbay-transfer-list", count, move |range, _, _| {
-                range
-                    .map(|idx| {
-                        // Show newest jobs first without reversing the backing Vec.
-                        let job = &jobs[count - 1 - idx];
-                        render_job_row(
-                            p,
-                            job,
-                            on_pause.clone(),
-                            on_resume.clone(),
-                            on_retry.clone(),
-                            on_cancel.clone(),
-                        )
-                    })
-                    .collect()
-            })
-            .w_full()
-            .h_full(),
-        );
-    panel.child(list)
-}
-
-fn render_job_row(
-    p: Palette,
-    job: &TransferJob,
-    on_pause: Rc<ArgCallback<TransferId>>,
-    on_resume: Rc<ArgCallback<TransferId>>,
-    on_retry: Rc<ArgCallback<TransferId>>,
-    on_cancel: Rc<ArgCallback<TransferId>>,
-) -> impl IntoElement {
-    let is_running = matches!(job.state, TransferState::Running);
-    let is_upload = job.direction == Direction::Upload;
-    let dir_glyph = if is_upload {
-        IconName::ArrowUp
-    } else {
-        IconName::ArrowDown
-    };
-    let bar_color = match job.state {
-        TransferState::Running => p.signal_amber,
-        TransferState::Completed => p.status_success,
-        TransferState::Failed { .. } => p.status_error,
-        TransferState::Paused => p.status_warning,
-        TransferState::Queued | TransferState::Skipped | TransferState::Cancelled => p.accent,
-    };
-    let status_text = match &job.state {
-        TransferState::Queued => "Queued".to_string(),
-        TransferState::Running => {
-            if job.bytes_per_sec > 0 {
-                format!("{}/s", format_bytes(job.bytes_per_sec))
-            } else {
-                "Starting…".to_string()
-            }
-        }
-        TransferState::Paused => "Paused".to_string(),
-        TransferState::Completed => "Done".to_string(),
-        TransferState::Skipped => "Skipped".to_string(),
-        TransferState::Cancelled => "Cancelled".to_string(),
-        TransferState::Failed { reason } => format!("Failed: {reason}"),
-    };
-    let bytes_text = format!(
-        "{} / {}",
-        format_bytes(job.transferred_bytes),
-        format_bytes(job.total_bytes)
-    );
-    let id = job.id;
-
-    let mut controls = div().flex().items_center().gap(px(4.0));
-    match job.state {
-        TransferState::Running | TransferState::Queued => {
-            controls = controls
-                .child(row_btn(
-                    p,
-                    format!("pause-{}", id.0),
-                    "Pause",
-                    move |w, cx| {
-                        on_pause(id, w, cx);
-                    },
-                ))
-                .child(row_btn(
-                    p,
-                    format!("cancel-{}", id.0),
-                    "Cancel",
-                    move |w, cx| {
-                        on_cancel(id, w, cx);
-                    },
-                ));
-        }
-        TransferState::Paused => {
-            controls = controls
-                .child(row_btn(
-                    p,
-                    format!("res-{}", id.0),
-                    "Resume",
-                    move |w, cx| {
-                        on_resume(id, w, cx);
-                    },
-                ))
-                .child(row_btn(
-                    p,
-                    format!("cancel-{}", id.0),
-                    "Cancel",
-                    move |w, cx| {
-                        on_cancel(id, w, cx);
-                    },
-                ));
-        }
-        TransferState::Failed { .. } | TransferState::Cancelled => {
-            controls = controls.child(row_btn(
-                p,
-                format!("ret-{}", id.0),
-                "Retry",
-                move |w, cx| {
-                    on_retry(id, w, cx);
-                },
-            ));
-        }
-        TransferState::Completed | TransferState::Skipped => {}
-    }
-
-    let dir_el = div()
-        .w(px(16.0))
-        .h(px(16.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(
-            dir_glyph,
-            12.5,
-            if is_running {
-                p.signal_amber
-            } else {
-                p.text_secondary
-            },
-        ));
-    let status_el = div()
-        .max_w(px(220.0))
-        .text_size(px(11.0))
-        .text_color(match job.state {
-            TransferState::Failed { .. } => p.status_error,
-            TransferState::Completed => p.status_success,
-            TransferState::Running => p.signal_amber,
-            _ => p.text_secondary,
-        })
-        .truncate()
-        .child(status_text);
-    div()
-        .h(px(ROW_HEIGHT))
-        .px(px(12.0))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(4.0))
-        .border_b_1()
-        .border_color(p.border)
-        .bg(p.bg_surface)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
+                .gap(px(6.0))
                 .child(
                     div()
-                        .flex_1()
+                        .w(px(34.0))
+                        .h(px(34.0))
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
-                        .overflow_hidden()
-                        .child(dir_el)
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(p.text_primary)
-                                .truncate()
-                                .child(job.file_name()),
-                        ),
+                        .justify_center()
+                        .rounded(px(10.0))
+                        .bg(p.bg_input)
+                        .child(icon(IconName::ArrowUpDown, 15.0, p.text_muted)),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(p.text_secondary)
-                                .child(bytes_text),
-                        )
-                        .child(status_el)
-                        .child(controls),
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text_primary)
+                        .child("No active transfers"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted)
+                        .child("Drop files onto the browser or use Upload / Download to begin."),
                 ),
-        )
-        .child(progress_bar(
-            p,
-            job.progress(),
-            bar_color,
-            is_running && job.total_bytes == 0,
-        ))
+        );
+    }
+
+    let row_cb = Rc::new(RowCallbacks {
+        on_pause: Rc::new(cb.on_pause),
+        on_resume: Rc::new(cb.on_resume),
+        on_retry: Rc::new(cb.on_retry),
+        on_cancel: Rc::new(cb.on_cancel),
+    });
+    let jobs = Rc::new(snapshot.jobs.clone());
+    let count = jobs.len();
+
+    let list = div().id("tr-scroll").flex_1().min_h(px(0.0)).w_full().child(
+        uniform_list("gravbay-transfer-list", count, move |range, _, _| {
+            range
+                .map(|idx| {
+                    // Show newest jobs first without reversing the backing Vec.
+                    let job = &jobs[count - 1 - idx];
+                    render_job_row(p, job, &row_cb)
+                })
+                .collect()
+        })
+        .w_full()
+        .h_full(),
+    );
+    panel.child(list)
 }
 
-fn progress_bar(
+#[allow(clippy::too_many_arguments)]
+fn render_header(
     p: Palette,
-    fraction: f32,
-    color: gpui_kit::Rgba,
-    indeterminate: bool,
+    summary: &TransferSummary,
+    total_jobs: usize,
+    has_active: bool,
+    has_clearable: bool,
+    on_clear: UiCallback,
+    on_collapse: UiCallback,
 ) -> impl IntoElement {
-    let pct = if indeterminate {
-        42.0
-    } else {
-        (fraction.clamp(0.0, 1.0) * 100.0).max(0.0)
-    };
-    let fill = div()
-        .h_full()
-        .w(gpui_kit::relative(pct / 100.0))
-        .rounded(px(2.0))
-        .bg(color);
+    let mut left = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(icon(
+            IconName::ArrowUpDown,
+            13.5,
+            if has_active {
+                p.signal_amber
+            } else {
+                p.text_muted
+            },
+        ))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_primary)
+                .child("Transfer queue"),
+        );
+
+    if summary.active_count > 0 {
+        let bg = if p.is_dark {
+            rgba(0xF2B84B20)
+        } else {
+            rgba(0xC985001A)
+        };
+        left = left.child(status_pill(
+            bg,
+            p.signal_amber,
+            format!("{} active", summary.active_count),
+        ));
+    }
+    if summary.queued_count > 0 {
+        left = left.child(status_pill(
+            p.bg_input,
+            p.text_secondary,
+            format!("{} queued", summary.queued_count),
+        ));
+    }
+    if summary.failed_count > 0 {
+        left = left.child(status_pill(
+            p.error_container,
+            p.status_error,
+            format!("{} failed", summary.failed_count),
+        ));
+    }
+    if !has_active && summary.failed_count == 0 && total_jobs > 0 {
+        left = left.child(status_pill(
+            p.bg_input,
+            p.text_secondary,
+            format!("{total_jobs} item(s)"),
+        ));
+    }
+
+    let mut right = div().flex().items_center().gap(px(6.0));
+    if has_active {
+        let speed = format!("{}/s", format_bytes(summary.bytes_per_sec));
+        let pct = if summary.total_bytes > 0 {
+            format!("{}%", (summary.progress().clamp(0.0, 1.0) * 100.0).round() as u32)
+        } else {
+            String::new()
+        };
+        let mut metrics = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(11.5))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(speed),
+            );
+        if !pct.is_empty() {
+            metrics = metrics.child(div().text_color(p.text_muted).child(format!("· {pct}")));
+        }
+        if let Some(eta) = summary.eta_seconds {
+            metrics = metrics.child(
+                div()
+                    .text_color(p.text_secondary)
+                    .child(format!("· ETA {}", format_eta(eta))),
+            );
+        }
+        right = right
+            .child(metrics)
+            .child(div().w(px(1.0)).h(px(16.0)).mx(px(4.0)).bg(p.border_subtle));
+    }
+
+    right = right
+        .child(header_btn(
+            p,
+            "tr-clear",
+            "Clear done",
+            None,
+            !has_clearable,
+            on_clear,
+        ))
+        .child(header_btn(
+            p,
+            "tr-hide",
+            "Hide",
+            Some(IconName::ChevronDown),
+            false,
+            on_collapse,
+        ));
+
     div()
         .w_full()
-        .h(px(4.0))
-        .rounded(px(2.0))
-        .bg(p.bg_hover)
-        .overflow_hidden()
-        .child(fill)
+        .h(px(HEADER_HEIGHT))
+        .px(px(16.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .border_b_1()
+        .border_color(p.border_subtle)
+        .bg(p.bg_pane)
+        .child(left)
+        .child(right)
 }
 
-fn small_btn(
-    p: Palette,
-    id: &'static str,
-    label: &'static str,
-    on_click: UiCallback,
-) -> impl IntoElement {
+fn status_pill(bg: Rgba, fg: Rgba, label: String) -> impl IntoElement {
     div()
-        .id(id)
-        .h(px(24.0))
+        .h(px(20.0))
         .px(px(8.0))
         .flex()
         .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(p.border)
-        .bg(p.bg_surface)
-        .text_size(px(11.0))
-        .text_color(p.text_primary)
-        .hover(move |s| s.bg(p.bg_hover))
-        .cursor_pointer()
-        .on_click(move |_, w, cx| on_click(w, cx))
+        .rounded(px(999.0))
+        .bg(bg)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
         .child(label)
 }
 
-fn row_btn(
+fn header_btn(
     p: Palette,
-    id: String,
+    id: &'static str,
     label: &'static str,
-    on_click: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    glyph: Option<IconName>,
+    muted: bool,
+    on_click: UiCallback,
 ) -> impl IntoElement {
-    div()
-        .id(SharedString::from(id))
-        .h(px(20.0))
-        .px(px(6.0))
+    let fg = if muted {
+        p.text_muted
+    } else {
+        p.text_primary
+    };
+    let mut btn = div()
+        .id(id)
+        .h(px(26.0))
+        .px(px(9.0))
         .flex()
         .items_center()
-        .rounded(px(4.0))
+        .gap(px(4.0))
+        .rounded(px(7.0))
         .border_1()
-        .border_color(p.border)
-        .bg(p.bg_window)
+        .border_color(if muted { p.border_subtle } else { p.border })
+        .bg(if muted { p.bg_pane } else { p.bg_pill_idle })
         .text_size(px(11.0))
-        .text_color(p.text_primary)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
         .hover(move |s| s.bg(p.bg_hover))
         .cursor_pointer()
-        .on_click(move |_, w, cx| on_click(w, cx))
-        .child(label)
+        .on_click(move |_, w, cx| on_click(w, cx));
+    if let Some(g) = glyph {
+        btn = btn.child(icon(g, 12.0, fg));
+    }
+    btn.child(label)
 }

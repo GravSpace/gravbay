@@ -383,7 +383,7 @@ impl Render for GravbayApp {
                     }),
                 },
             );
-            animate_fade_slide(div().child(panel), "transfer-drawer", 160, 8.0, reduce)
+            animate_fade_slide(div().w_full().child(panel), "transfer-drawer", 160, 8.0, reduce)
         });
 
         let mut content_row = div()

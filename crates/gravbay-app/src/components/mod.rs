@@ -36,4 +36,5 @@ pub mod telegram_login_modal;
 pub mod toast;
 pub mod toolbar;
 pub mod transfer_panel;
+pub mod transfer_row;
 pub mod update_modal;

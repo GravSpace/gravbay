@@ -11,7 +11,7 @@ use gravbay_core::{ProtocolKind, RemotePath};
 
 use crate::components::chrome_ui::m3_tooltip;
 use crate::components::{ArgCallback, UiCallback};
-use crate::icons::{icon, protocol_icon};
+use crate::icons::{icon, protocol_glyph};
 use crate::motion::animate_spin_icon;
 use crate::theme::Palette;
 
@@ -43,7 +43,10 @@ pub struct NavBarCallbacks {
 
 /// Render the 44 px navigation row with Back/Forward/Up/Refresh and pill breadcrumb omnibox.
 pub fn render_nav_bar(p: Palette, props: NavBarProps<'_>, cb: NavBarCallbacks) -> impl IntoElement {
-    let lead_icon = props.protocol.map(protocol_icon).unwrap_or(IconName::House);
+    let lead_el = match props.protocol {
+        Some(kind) => protocol_glyph(kind, 14.0, p.text_secondary).into_any_element(),
+        None => icon(IconName::House, 14.0, p.text_secondary).into_any_element(),
+    };
     let crumbs = props.current_path.breadcrumbs();
     let total = crumbs.len();
     let on_nav = Rc::new(cb.on_navigate);
@@ -55,7 +58,7 @@ pub fn render_nav_bar(p: Palette, props: NavBarProps<'_>, cb: NavBarCallbacks) -
         .items_center()
         .gap(px(4.0))
         .overflow_hidden()
-        .child(icon(lead_icon, 14.0, p.text_secondary));
+        .child(lead_el);
 
     if props.connected {
         let host = props.host_label.unwrap_or("Remote");

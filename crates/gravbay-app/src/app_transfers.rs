@@ -94,7 +94,8 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
                     }
                 }
                 let edit_changed = app.drain_edit_events();
-                if changed || edit_changed {
+                let conn_changed = app.tabs.sync_disconnected_states();
+                if changed || edit_changed || conn_changed {
                     cx.notify();
                 }
             });

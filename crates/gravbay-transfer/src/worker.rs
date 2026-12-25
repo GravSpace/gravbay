@@ -158,6 +158,7 @@ pub async fn run_job(
         if let Some(stopped) = check_stop(&signal, offset) {
             return stopped;
         }
+        let offset_before = offset;
         let step = match job.direction {
             Direction::Upload => {
                 let mut ctx = UploadCtx {
@@ -187,6 +188,10 @@ pub async fn run_job(
             Ok(Some(stopped)) => return stopped,
             Ok(None) => return WorkerOutcome::Completed,
             Err(err) => {
+                if offset >= offset_before.saturating_add(CHUNK_SIZE as u64) {
+                    attempt = 0;
+                    reconnects = 0;
+                }
                 attempt = attempt.saturating_add(1);
                 let Some(delay) = retry.next_delay(attempt).filter(|_| err.is_transient()) else {
                     return WorkerOutcome::Failed {

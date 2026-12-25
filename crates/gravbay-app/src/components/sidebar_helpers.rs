@@ -9,6 +9,7 @@ use gravbay_core::{Bookmark, ProtocolKind};
 
 use crate::components::chrome_ui::{m3_menu_item, styled_menu};
 use crate::components::sidebar::SidebarCallbacks;
+use crate::state::tabs::BookmarkConnState;
 use crate::theme::Palette;
 
 /// Format a concise secondary line for a bookmark row (e.g. `SFTP · root@10.0.0.1:7557`).
@@ -62,66 +63,123 @@ pub(crate) fn build_bookmark_menu(
     p: Palette,
     menu: PopupMenu,
     id: String,
+    conn_state: BookmarkConnState,
     cb: Rc<SidebarCallbacks>,
 ) -> PopupMenu {
-    let id_conn = id.clone();
+    let mut menu = styled_menu(menu);
+    match conn_state {
+        BookmarkConnState::Connected { active } => {
+            if !active {
+                let id_open = id.clone();
+                let c_open = cb.clone();
+                menu = menu.item(m3_menu_item(
+                    p,
+                    IconName::FolderOpen,
+                    "Open tab",
+                    None,
+                    false,
+                    false,
+                    move |_, w, cx| (c_open.on_connect)(id_open.clone(), w, cx),
+                ));
+            }
+            let id_disc = id.clone();
+            let c_disc = cb.clone();
+            menu = menu.item(m3_menu_item(
+                p,
+                IconName::Close,
+                "Disconnect",
+                None,
+                false,
+                false,
+                move |_, w, cx| (c_disc.on_disconnect)(id_disc.clone(), w, cx),
+            ));
+        }
+        BookmarkConnState::Disconnected => {
+            let id_re = id.clone();
+            let c_re = cb.clone();
+            let id_disc = id.clone();
+            let c_disc = cb.clone();
+            menu = menu
+                .item(m3_menu_item(
+                    p,
+                    IconName::RefreshCw,
+                    "Reconnect",
+                    None,
+                    false,
+                    false,
+                    move |_, w, cx| (c_re.on_reconnect)(id_re.clone(), w, cx),
+                ))
+                .item(m3_menu_item(
+                    p,
+                    IconName::Close,
+                    "Disconnect",
+                    None,
+                    false,
+                    false,
+                    move |_, w, cx| (c_disc.on_disconnect)(id_disc.clone(), w, cx),
+                ));
+        }
+        BookmarkConnState::Idle => {
+            let id_conn = id.clone();
+            let c_conn = cb.clone();
+            menu = menu.item(m3_menu_item(
+                p,
+                IconName::Server,
+                "Connect",
+                None,
+                false,
+                false,
+                move |_, w, cx| (c_conn.on_connect)(id_conn.clone(), w, cx),
+            ));
+        }
+    }
+
     let id_tab = id.clone();
     let id_edit = id.clone();
     let id_dup = id.clone();
     let id_del = id;
-    let c1 = cb.clone();
     let c2 = cb.clone();
     let c3 = cb.clone();
     let c4 = cb.clone();
     let c5 = cb;
-    styled_menu(menu)
-        .item(m3_menu_item(
-            p,
-            IconName::Server,
-            "Connect",
-            None,
-            false,
-            false,
-            move |_, w, cx| (c1.on_connect)(id_conn.clone(), w, cx),
-        ))
-        .item(m3_menu_item(
-            p,
-            IconName::ExternalLink,
-            "Open in new tab",
-            None,
-            false,
-            false,
-            move |_, w, cx| (c2.on_connect_new_tab)(id_tab.clone(), w, cx),
-        ))
-        .separator()
-        .item(m3_menu_item(
-            p,
-            IconName::Pencil,
-            "Edit",
-            None,
-            false,
-            false,
-            move |_, w, cx| (c3.on_edit_id)(id_edit.clone(), w, cx),
-        ))
-        .item(m3_menu_item(
-            p,
-            IconName::Copy,
-            "Duplicate",
-            None,
-            false,
-            false,
-            move |_, w, cx| (c4.on_duplicate_id)(id_dup.clone(), w, cx),
-        ))
-        .separator()
-        .item(m3_menu_item(
-            p,
-            IconName::Trash,
-            "Remove",
-            None,
-            true,
-            false,
-            move |_, w, cx| (c5.on_delete_id)(id_del.clone(), w, cx),
-        ))
+    menu.item(m3_menu_item(
+        p,
+        IconName::ExternalLink,
+        "Open in new tab",
+        None,
+        false,
+        false,
+        move |_, w, cx| (c2.on_connect_new_tab)(id_tab.clone(), w, cx),
+    ))
+    .separator()
+    .item(m3_menu_item(
+        p,
+        IconName::Pencil,
+        "Edit",
+        None,
+        false,
+        false,
+        move |_, w, cx| (c3.on_edit_id)(id_edit.clone(), w, cx),
+    ))
+    .item(m3_menu_item(
+        p,
+        IconName::Copy,
+        "Duplicate",
+        None,
+        false,
+        false,
+        move |_, w, cx| (c4.on_duplicate_id)(id_dup.clone(), w, cx),
+    ))
+    .separator()
+    .item(m3_menu_item(
+        p,
+        IconName::Trash,
+        "Remove",
+        None,
+        true,
+        false,
+        move |_, w, cx| (c5.on_delete_id)(id_del.clone(), w, cx),
+    ))
 }
 
 #[cfg(test)]

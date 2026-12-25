@@ -10,11 +10,11 @@ use gravbay_core::ProtocolKind;
 
 use crate::components::chrome_ui::m3_tooltip_owned;
 use crate::components::modal_ui::{
-    checkbox_card, dialog_btn, field_row, label_text, modal_shell, password_field_row,
-    segmented_item, segmented_track, ModalHeader,
+    checkbox_card, dialog_btn, field_row, label_text, modal_shell, modal_shell_svg,
+    password_field_row, segmented_item, segmented_track, ModalHeader,
 };
 use crate::components::{ArgCallback, UiCallback};
-use crate::icons::{icon, protocol_icon};
+use crate::icons::{icon, protocol_icon, TELEGRAM_ICON_PATH};
 use crate::motion::animate_spin_icon;
 use crate::state::modal::TestConnState;
 use crate::state::BookmarkDraft;
@@ -247,41 +247,34 @@ pub fn render_bookmark_modal(
 
     let test_row = render_test_button(p, &draft.test_state, reduce_motion, cb.on_test);
 
-    modal_shell(
-        p,
-        ModalHeader {
-            title,
-            subtitle: Some(SharedString::from(subtitle)),
-            glyph: Some(protocol_icon(draft.protocol)),
-            icon_color: Some(p.text_primary),
-            width: 500.0,
-            reduce_motion,
-            anim_id: "bookmark",
-        },
-        None,
-        form,
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(test_row)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(dialog_btn(
-                        p,
-                        "bm-cancel",
-                        "Cancel",
-                        false,
-                        false,
-                        cb.on_cancel,
-                    ))
-                    .child(dialog_btn(p, "bm-save", "Save", true, false, cb.on_save)),
-            ),
-    )
+    let header = ModalHeader {
+        title,
+        subtitle: Some(SharedString::from(subtitle)),
+        glyph: Some(protocol_icon(draft.protocol)),
+        icon_color: Some(p.text_primary),
+        width: 500.0,
+        reduce_motion,
+        anim_id: "bookmark",
+    };
+    let footer = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(test_row)
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .gap(px(8.0))
+                .child(dialog_btn(p, "bm-cancel", "Cancel", false, false, cb.on_cancel))
+                .child(dialog_btn(p, "bm-save", "Save", true, false, cb.on_save)),
+        );
+    if draft.protocol == ProtocolKind::Telegram {
+        modal_shell_svg(p, header, TELEGRAM_ICON_PATH, None, form, footer).into_any_element()
+    } else {
+        modal_shell(p, header, None, form, footer).into_any_element()
+    }
 }
 
 fn render_test_button(

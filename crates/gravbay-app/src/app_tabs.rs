@@ -50,6 +50,54 @@ impl GravbayApp {
         cx.notify();
     }
 
+    pub(crate) fn disconnect_bookmark(&mut self, bookmark_id: &str, cx: &mut Context<Self>) {
+        let show_hidden = self.bookmarks.config.show_hidden_files;
+        let label = self
+            .bookmarks
+            .config
+            .bookmarks
+            .iter()
+            .find(|b| b.id == bookmark_id)
+            .map(|b| b.name.clone());
+        let closed = self.tabs.close_bookmark_tabs(bookmark_id, show_hidden);
+        if closed.is_empty() {
+            return;
+        }
+        for fs in closed {
+            self.runtime.handle().spawn(async move {
+                let _ = fs.close().await;
+            });
+        }
+        self.tab_switch_seq = self.tab_switch_seq.wrapping_add(1);
+        self.sync_queue_session();
+        if let Some(name) = label {
+            self.show_toast(Toast::info(format!("Disconnected {name}")));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn focus_or_connect_bookmark(&mut self, bookmark_id: &str, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.tabs.find_tab_by_bookmark(bookmark_id) {
+            if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+                if tab.conn_state() == crate::state::tabs::TabConnState::Connected {
+                    self.switch_tab(tab_id, cx);
+                    return;
+                }
+            }
+            self.switch_tab(tab_id, cx);
+        }
+        if let Some(bm) = self
+            .bookmarks
+            .config
+            .bookmarks
+            .iter()
+            .find(|b| b.id == bookmark_id)
+            .cloned()
+        {
+            crate::app_ops::spawn_connect(self, bm, cx);
+        }
+    }
+
     pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
         self.is_dark = !self.is_dark;
         crate::theme::sync_component_theme(self.is_dark, cx);

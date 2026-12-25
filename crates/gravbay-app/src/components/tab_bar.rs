@@ -10,9 +10,9 @@ use gpui_kit::{
 
 use crate::components::chrome_ui::m3_tooltip;
 use crate::components::{ArgCallback, UiCallback};
-use crate::icons::{icon, protocol_icon};
+use crate::icons::{icon, protocol_glyph};
 use crate::motion::animate_tab_enter;
-use crate::state::tabs::SessionTab;
+use crate::state::tabs::{SessionTab, TabConnState};
 use crate::theme::Palette;
 
 /// Callbacks wired into the unified top tab strip.
@@ -89,17 +89,20 @@ pub fn render_tab_bar(
     for tab in tabs {
         let id = tab.id;
         let is_active = id == active_id;
-        let tab_icon = tab
-            .bookmark
-            .as_ref()
-            .map(|b| protocol_icon(b.protocol))
-            .unwrap_or(IconName::Folder);
-        let icon_color = if tab.fs.is_some() {
-            p.status_success
-        } else if is_active {
+        let conn_state = tab.conn_state();
+        let dot_color = match conn_state {
+            TabConnState::Connected => Some(p.status_success),
+            TabConnState::Disconnected => Some(p.status_error),
+            TabConnState::Idle => None,
+        };
+        let icon_color = dot_color.unwrap_or(if is_active {
             p.text_secondary
         } else {
             p.text_muted
+        });
+        let tab_icon_el = match tab.bookmark.as_ref() {
+            Some(b) => protocol_glyph(b.protocol, 14.0, icon_color).into_any_element(),
+            None => icon(IconName::Folder, 14.0, icon_color).into_any_element(),
         };
         let label = if tab.bookmark.is_some() {
             tab.label().to_string()
@@ -132,17 +135,16 @@ pub fn render_tab_bar(
             .hover(move |s| if is_active { s } else { s.bg(p.bg_hover) })
             .cursor_pointer()
             .on_click(move |_, w, cx| switch_cb(id, w, cx))
-            .child(icon(tab_icon, 14.0, icon_color))
-            .child(if tab.fs.is_some() {
-                div()
+            .child(tab_icon_el)
+            .child(match dot_color {
+                Some(color) => div()
                     .w(px(6.0))
                     .h(px(6.0))
                     .flex_shrink_0()
                     .rounded(px(3.0))
-                    .bg(p.status_success)
-                    .into_any_element()
-            } else {
-                div().into_any_element()
+                    .bg(color)
+                    .into_any_element(),
+                None => div().into_any_element(),
             })
             .child(
                 div()

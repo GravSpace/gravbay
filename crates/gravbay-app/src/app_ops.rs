@@ -41,6 +41,7 @@ pub(crate) fn spawn_connect(
                     tab.status_text = format!("Connected: {}", session.bookmark.name);
                     tab.bookmark = Some(session.bookmark);
                     tab.fs = Some(session.fs);
+                    tab.session_lost = false;
                     tab.tree.clear();
                     tab.browser.set_folder(session.home, session.entries, true);
                 }
@@ -215,7 +216,7 @@ pub(crate) fn spawn_list_dir(
                 }
             });
         }
-        apply_listing(&this, cx, tab_id, path, push_history, res).await;
+        apply_listing(&this, cx, tab_id, path, push_history, true, res).await;
     })
     .detach();
 }
@@ -275,10 +276,12 @@ pub(crate) fn spawn_tree_toggle(
             if let Some(tab) = app.tabs.by_id_mut(tab_id) {
                 match res {
                     Ok(entries) => {
+                        mark_tab_alive(tab);
                         tab.tree.set_children_if_epoch(tree_epoch, path, entries);
                     }
                     Err(err) => {
                         tab.tree.clear_loading(&path);
+                        mark_tab_lost_if_dropped(tab, &err, true);
                         app.show_toast(Toast::error(err.to_string()));
                     }
                 }
@@ -328,7 +331,7 @@ pub(crate) fn spawn_fs_mutation_hl<F>(
             })
             .and_then(|r| r);
         let ok = res.is_ok();
-        apply_listing(&this, cx, tab_id, parent, false, res).await;
+        apply_listing(&this, cx, tab_id, parent, false, false, res).await;
         if ok {
             let _ = this.update(cx, |app, cx| {
                 if let (Some(path), Some(tab)) = (highlight, app.tabs.by_id_mut(tab_id)) {
@@ -348,11 +351,13 @@ async fn apply_listing(
     tab_id: u64,
     path: RemotePath,
     push_history: bool,
+    from_retried: bool,
     res: Result<Vec<RemoteEntry>, CoreError>,
 ) {
     let _ = this.update(cx, |app, cx| match res {
         Ok(entries) => {
             if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                mark_tab_alive(tab);
                 tab.browser.set_folder(path, entries, push_history);
             }
             cx.notify();
@@ -360,11 +365,38 @@ async fn apply_listing(
         Err(err) => {
             if let Some(tab) = app.tabs.by_id_mut(tab_id) {
                 tab.browser.loading = false;
+                mark_tab_lost_if_dropped(tab, &err, from_retried);
             }
             app.show_toast(Toast::error(err.to_string()));
             cx.notify();
         }
     });
+}
+
+fn mark_tab_alive(tab: &mut crate::state::tabs::SessionTab) {
+    if tab.session_lost {
+        tab.session_lost = false;
+        if let Some(bm) = tab.bookmark.as_ref() {
+            tab.status_text = format!("Connected: {}", bm.name);
+        }
+    }
+}
+
+fn mark_tab_lost_if_dropped(
+    tab: &mut crate::state::tabs::SessionTab,
+    err: &CoreError,
+    from_retried: bool,
+) {
+    let transport_dead = tab.fs.as_ref().is_some_and(|fs| !fs.is_connected());
+    let conn_err = if from_retried {
+        err.is_transient()
+    } else {
+        matches!(err, CoreError::Connection { .. })
+    };
+    if transport_dead || conn_err {
+        tab.session_lost = true;
+        tab.status_text = "Disconnected".to_string();
+    }
 }
 
 pub(crate) fn save_host_key(app: &mut GravbayApp, host: String, port: u16, fingerprint: String) {

@@ -1,6 +1,6 @@
 //! Material You Home dashboard displaying KPI summary, active sessions, and server cards.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -10,20 +10,20 @@ use gpui_kit::{
 };
 use gravbay_core::Bookmark;
 
-use crate::components::chrome_ui::connected_badge;
+use crate::components::chrome_ui::{connected_badge, disconnected_badge};
 use crate::components::home_dashboard_cards::{
     kpi_card, protocol_breakdown, section_label, server_card,
 };
 use crate::components::{ArgCallback, UiCallback};
-use crate::icons::{icon, protocol_icon, BRAND_LOGO_PATH};
-use crate::state::tabs::SessionTab;
+use crate::icons::{icon, protocol_glyph, BRAND_LOGO_PATH};
+use crate::state::tabs::{BookmarkConnState, SessionTab, TabConnState};
 use crate::theme::Palette;
 
 /// Summary metrics shown at the top of the Home dashboard.
 pub struct DashboardStats<'a> {
     pub bookmarks: &'a [Bookmark],
     pub tabs: &'a [SessionTab],
-    pub connected_ids: &'a HashSet<String>,
+    pub conn_states: &'a HashMap<String, BookmarkConnState>,
     pub active_transfers: usize,
     pub queued_transfers: usize,
 }
@@ -46,11 +46,16 @@ pub fn render_home_dashboard(
     cb: DashboardCallbacks,
 ) -> impl IntoElement {
     let cb = Rc::new(cb);
-    let active_sessions: Vec<&SessionTab> = stats
+    let open_sessions: Vec<&SessionTab> = stats
         .tabs
         .iter()
-        .filter(|t| t.fs.is_some() && t.bookmark.is_some())
+        .filter(|t| t.bookmark.is_some() && t.conn_state() != TabConnState::Idle)
         .collect();
+    let live_count = open_sessions
+        .iter()
+        .filter(|t| t.conn_state() == TabConnState::Connected)
+        .count();
+    let dropped_count = open_sessions.len().saturating_sub(live_count);
     let proto_summary = protocol_breakdown(stats.bookmarks);
     let transfer_val = stats.active_transfers + stats.queued_transfers;
     let transfer_sub = if stats.active_transfers > 0 {
@@ -161,17 +166,23 @@ pub fn render_home_dashboard(
             p,
             "kpi-active",
             "Active sessions",
-            active_sessions.len().to_string(),
-            if active_sessions.is_empty() {
+            live_count.to_string(),
+            if dropped_count > 0 && live_count > 0 {
+                format!("{live_count} live · {dropped_count} offline")
+            } else if dropped_count > 0 {
+                format!("{dropped_count} offline")
+            } else if live_count == 0 {
                 "Not connected".to_string()
             } else {
                 "Live in open tabs".to_string()
             },
             IconName::Activity,
-            if active_sessions.is_empty() {
-                p.text_muted
-            } else {
+            if live_count > 0 {
                 p.status_success
+            } else if dropped_count > 0 {
+                p.status_error
+            } else {
+                p.text_muted
             },
             None,
         ))
@@ -199,11 +210,19 @@ pub fn render_home_dashboard(
         .child(header)
         .child(kpis);
 
-    if !active_sessions.is_empty() {
+    if !open_sessions.is_empty() {
         let mut session_grid = div().flex().flex_wrap().gap(px(10.0));
-        for tab in active_sessions {
+        for tab in open_sessions {
             let Some(bm) = &tab.bookmark else {
                 continue;
+            };
+            let is_live = tab.conn_state() == TabConnState::Connected;
+            let border = if is_live {
+                p.border_pill_active
+            } else if p.is_dark {
+                gpui_kit::rgba(0xFFB4AB44)
+            } else {
+                gpui_kit::rgba(0xBA1A1A36)
             };
             let tab_id = tab.id;
             let cb_sw = cb.clone();
@@ -218,7 +237,7 @@ pub fn render_home_dashboard(
                     .rounded(px(16.0))
                     .bg(p.bg_surface)
                     .border_1()
-                    .border_color(p.border_pill_active)
+                    .border_color(border)
                     .hover(move |s| s.bg(p.bg_hover))
                     .cursor_pointer()
                     .on_click(move |_, w, cx| (cb_sw.on_switch_tab)(tab_id, w, cx))
@@ -234,7 +253,11 @@ pub fn render_home_dashboard(
                                     .items_center()
                                     .gap(px(8.0))
                                     .min_w(px(0.0))
-                                    .child(icon(protocol_icon(bm.protocol), 15.0, p.primary))
+                                    .child(protocol_glyph(
+                                        bm.protocol,
+                                        15.0,
+                                        if is_live { p.primary } else { p.status_error },
+                                    ))
                                     .child(
                                         div()
                                             .text_size(px(13.0))
@@ -244,7 +267,11 @@ pub fn render_home_dashboard(
                                             .child(bm.name.clone()),
                                     ),
                             )
-                            .child(connected_badge(p, "Live")),
+                            .child(if is_live {
+                                connected_badge(p, "Live").into_any_element()
+                            } else {
+                                disconnected_badge(p, "Offline").into_any_element()
+                            }),
                     )
                     .child(
                         div()
@@ -300,8 +327,12 @@ pub fn render_home_dashboard(
     } else {
         let mut grid = div().flex().flex_wrap().gap(px(12.0));
         for bm in stats.bookmarks {
-            let is_live = stats.connected_ids.contains(&bm.id);
-            grid = grid.child(server_card(p, bm, is_live, cb.clone()));
+            let conn_state = stats
+                .conn_states
+                .get(&bm.id)
+                .copied()
+                .unwrap_or(BookmarkConnState::Idle);
+            grid = grid.child(server_card(p, bm, conn_state, cb.clone()));
         }
         content = content.child(grid);
     }

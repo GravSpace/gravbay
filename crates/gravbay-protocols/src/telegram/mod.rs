@@ -5,6 +5,7 @@
 //! recovery, and automatic multi-part split/join for files larger than 2 GB.
 
 mod auth;
+mod caption;
 mod client;
 mod index;
 mod transfer;

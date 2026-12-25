@@ -16,13 +16,13 @@ impl GravbayApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let connected_ids = self.connected_bookmark_ids();
+        let conn_states = self.tabs.bookmark_conn_states();
         render_home_dashboard(
             p,
             DashboardStats {
                 bookmarks: &self.bookmarks.config.bookmarks,
                 tabs: self.tabs.tabs(),
-                connected_ids: &connected_ids,
+                conn_states: &conn_states,
                 active_transfers: self.transfer_snapshot.summary.active_count,
                 queued_transfers: self.transfer_snapshot.summary.queued_count,
             },
@@ -37,17 +37,8 @@ impl GravbayApp {
                     this.transfer_panel_open = true;
                     cx.notify();
                 }),
-                on_connect: on_view_arg(cx, |this, id, _, cx| {
-                    if let Some(bm) = this
-                        .bookmarks
-                        .config
-                        .bookmarks
-                        .iter()
-                        .find(|b| b.id == id)
-                        .cloned()
-                    {
-                        spawn_connect(this, bm, cx);
-                    }
+                on_connect: on_view_arg(cx, |this, id: String, _, cx| {
+                    this.focus_or_connect_bookmark(&id, cx);
                 }),
                 on_connect_new_tab: on_view_arg(cx, |this, id, _, cx| {
                     if let Some(bm) = this

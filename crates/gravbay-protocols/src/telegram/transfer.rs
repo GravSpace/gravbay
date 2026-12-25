@@ -17,7 +17,8 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use super::auth::map_inv_err;
-use super::index::{CaptionMeta, DriveFileMeta, DriveIndex, DrivePart};
+use super::caption::{format_caption_message, CaptionMeta};
+use super::index::{DriveFileMeta, DriveIndex, DrivePart};
 
 /// Maximum Telegram document chunk size (~1.9 GiB, safely under the 2 GB standard limit).
 pub(super) const MAX_PART_SIZE: u64 = 1_900 * 1024 * 1024;
@@ -267,7 +268,7 @@ impl TelegramWriter {
         let _ = fs::remove_file(&tmp_path).await;
         let uploaded = uploaded?;
 
-        let caption = DriveIndex::format_caption(&CaptionMeta {
+        let caption = format_caption_message(&CaptionMeta {
             path: self.remote_path.clone(),
             size: total_size,
             part: part_idx,
@@ -277,7 +278,10 @@ impl TelegramWriter {
         let client = self.client.clone();
         let peer = self.peer;
         let msg = with_flood_wait(|| {
-            let input = InputMessage::new().text(caption.clone()).document(uploaded.clone());
+            let input = InputMessage::new()
+                .text(caption.text.clone())
+                .fmt_entities(caption.entities.clone())
+                .document(uploaded.clone());
             client.send_message(peer, input)
         })
         .await?;
@@ -290,7 +294,7 @@ impl TelegramWriter {
     }
 
     async fn upload_empty_file(&mut self) -> CoreResult<()> {
-        let caption = DriveIndex::format_caption(&CaptionMeta {
+        let caption = format_caption_message(&CaptionMeta {
             path: self.remote_path.clone(),
             size: 0,
             part: 0,
@@ -308,7 +312,10 @@ impl TelegramWriter {
         let client = self.client.clone();
         let peer = self.peer;
         let msg = with_flood_wait(|| {
-            let input = InputMessage::new().text(caption.clone()).document(uploaded.clone());
+            let input = InputMessage::new()
+                .text(caption.text.clone())
+                .fmt_entities(caption.entities.clone())
+                .document(uploaded.clone());
             client.send_message(peer, input)
         })
         .await?;

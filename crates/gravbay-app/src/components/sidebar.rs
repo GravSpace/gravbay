@@ -1,6 +1,6 @@
 //! Collapsible 232 px left sidebar with Home, auto-grouped Pinned servers, and context menus.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -11,12 +11,13 @@ use gpui_kit::{
 };
 use gravbay_core::Bookmark;
 
-use crate::components::chrome_ui::{connected_badge, m3_tooltip};
+use crate::components::chrome_ui::{connected_badge, disconnected_badge, m3_tooltip};
 use crate::components::sidebar_helpers::{
     bookmark_subtitle, build_bookmark_menu, should_group_bookmarks,
 };
 use crate::components::{ArgCallback, UiCallback};
-use crate::icons::{icon, protocol_icon, BRAND_LOGO_PATH};
+use crate::icons::{icon, protocol_glyph, BRAND_LOGO_PATH};
+use crate::state::tabs::BookmarkConnState;
 use crate::theme::Palette;
 
 /// Actions emitted by sidebar interactions and bookmark context menus.
@@ -24,6 +25,8 @@ pub struct SidebarCallbacks {
     pub on_home: UiCallback,
     pub on_select: ArgCallback<String>,
     pub on_connect: ArgCallback<String>,
+    pub on_reconnect: ArgCallback<String>,
+    pub on_disconnect: ArgCallback<String>,
     pub on_connect_new_tab: ArgCallback<String>,
     pub on_new: UiCallback,
     pub on_import_ssh: UiCallback,
@@ -38,12 +41,11 @@ pub fn render_sidebar(
     p: Palette,
     bookmarks: &[Bookmark],
     selected_id: Option<&str>,
-    active_connected_id: Option<&str>,
-    connected_ids: &HashSet<String>,
+    home_active: bool,
+    conn_states: &HashMap<String, BookmarkConnState>,
     cb: SidebarCallbacks,
 ) -> impl IntoElement {
     let shared = Rc::new(cb);
-    let home_active = active_connected_id.is_none();
 
     let mut list = div().flex().flex_col().gap(px(3.0));
     if bookmarks.is_empty() {
@@ -106,30 +108,32 @@ pub fn render_sidebar(
                     .unwrap_or("Other")
                     == group_name
             }) {
-                let is_active = active_connected_id == Some(bm.id.as_str());
-                let is_connected = connected_ids.contains(&bm.id);
+                let conn_state = conn_states
+                    .get(&bm.id)
+                    .copied()
+                    .unwrap_or(BookmarkConnState::Idle);
                 let is_selected = selected_id == Some(bm.id.as_str());
                 list = list.child(render_bookmark_row(
                     p,
                     bm,
                     is_selected,
-                    is_active,
-                    is_connected,
+                    conn_state,
                     shared.clone(),
                 ));
             }
         }
     } else {
         for bm in bookmarks {
-            let is_active = active_connected_id == Some(bm.id.as_str());
-            let is_connected = connected_ids.contains(&bm.id);
+            let conn_state = conn_states
+                .get(&bm.id)
+                .copied()
+                .unwrap_or(BookmarkConnState::Idle);
             let is_selected = selected_id == Some(bm.id.as_str());
             list = list.child(render_bookmark_row(
                 p,
                 bm,
                 is_selected,
-                is_active,
-                is_connected,
+                conn_state,
                 shared.clone(),
             ));
         }
@@ -310,13 +314,14 @@ fn render_bookmark_row(
     p: Palette,
     bm: &Bookmark,
     selected: bool,
-    active: bool,
-    connected: bool,
+    conn_state: BookmarkConnState,
     cb: Rc<SidebarCallbacks>,
 ) -> impl IntoElement {
     let transparent = rgba(0x00000000);
+    let active = conn_state.is_active_connected();
+    let connected = conn_state.is_connected();
+    let disconnected = conn_state.is_disconnected();
     let highlighted = active || selected;
-    let glyph = protocol_icon(bm.protocol);
     let subtitle = bookmark_subtitle(bm);
     let id_click = bm.id.clone();
     let id_menu = bm.id.clone();
@@ -326,7 +331,7 @@ fn render_bookmark_row(
     let cb_edit_btn = cb;
 
     let mut trailing = div().flex_shrink_0().flex().items_center().gap(px(4.0));
-    if selected && !active && !connected {
+    if selected && conn_state == BookmarkConnState::Idle {
         trailing = trailing.child(
             div()
                 .id(SharedString::from(format!("bm-quick-edit-{}", bm.id)))
@@ -343,8 +348,14 @@ fn render_bookmark_row(
                 .child(icon(IconName::Pencil, 12.0, p.text_muted)),
         );
     }
-    if connected {
-        trailing = trailing.child(connected_badge(p, if active { "Active" } else { "Live" }));
+    match conn_state {
+        BookmarkConnState::Connected { active } => {
+            trailing = trailing.child(connected_badge(p, if active { "Active" } else { "Live" }));
+        }
+        BookmarkConnState::Disconnected => {
+            trailing = trailing.child(disconnected_badge(p, "Offline"));
+        }
+        BookmarkConnState::Idle => {}
     }
 
     div()
@@ -380,7 +391,7 @@ fn render_bookmark_row(
             }
         })
         .context_menu(move |menu, _, _| {
-            build_bookmark_menu(p, menu, id_menu.clone(), cb_menu.clone())
+            build_bookmark_menu(p, menu, id_menu.clone(), conn_state, cb_menu.clone())
         })
         .child(
             div()
@@ -400,14 +411,18 @@ fn render_bookmark_row(
                         .rounded(px(10.0))
                         .bg(if connected {
                             p.primary_container
+                        } else if disconnected {
+                            p.error_container
                         } else {
                             p.bg_input
                         })
-                        .child(icon(
-                            glyph,
+                        .child(protocol_glyph(
+                            bm.protocol,
                             14.0,
                             if connected {
                                 p.on_primary_container
+                            } else if disconnected {
+                                p.status_error
                             } else if highlighted {
                                 p.text_primary
                             } else {

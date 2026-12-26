@@ -51,6 +51,7 @@ impl RemoteFs for MockFs {
             supports_resume_download: true,
             supports_resume_upload: true,
             supports_rename: true,
+            supports_write: true,
         }
     }
 

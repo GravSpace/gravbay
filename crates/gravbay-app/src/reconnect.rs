@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gravbay_core::{Bookmark, CoreError, CoreResult, CredentialStore, HostKeyStore, RemoteFs};
+use gravbay_core::{Bookmark, CoreError, CoreResult, HostKeyStore, RemoteFs};
 use gravbay_protocols::connect;
 use gravbay_transfer::ReconnectFactory;
 use tokio::sync::Mutex;
 
-use crate::keyring_store::KeyringStore;
+use crate::ops::lookup_connect_secret;
 
 /// Maximum automatic reconnect attempts after a session drops.
 pub(crate) const MAX_RECONNECT_ATTEMPTS: usize = 3;
@@ -20,7 +20,7 @@ pub(crate) async fn reconnect_session(
     bookmark: &Bookmark,
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> CoreResult<Arc<dyn RemoteFs>> {
-    let secret = KeyringStore.get_secret(&bookmark.keychain_key())?;
+    let secret = lookup_connect_secret(bookmark)?;
     connect(bookmark, secret.as_ref(), host_keys).await
 }
 

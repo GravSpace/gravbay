@@ -14,6 +14,20 @@ const BRAND_LOGO_BYTES: &[u8] = include_bytes!("../../../assets/icons/png/gravba
 pub const TELEGRAM_ICON_PATH: &str = "icons/telegram.svg";
 const TELEGRAM_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/svg/telegram.svg");
 
+/// Embedded Iconsax Linear `shield-user` mark (overrides missing Lucide `shield-user.svg`).
+pub const SHIELD_USER_ICON_PATH: &str = "icons/shield-user.svg";
+const SHIELD_USER_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/svg/shield-user.svg");
+
+/// Embedded Iconsax Linear `user-add` mark (overrides missing Lucide `user-plus.svg`).
+pub const USER_PLUS_ICON_PATH: &str = "icons/user-plus.svg";
+const USER_PLUS_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/svg/user-plus.svg");
+
+const CUSTOM_SVGS: &[(&str, &[u8])] = &[
+    (TELEGRAM_ICON_PATH, TELEGRAM_ICON_BYTES),
+    (SHIELD_USER_ICON_PATH, SHIELD_USER_ICON_BYTES),
+    (USER_PLUS_ICON_PATH, USER_PLUS_ICON_BYTES),
+];
+
 icon_assets!(
     ExtraIcons,
     [
@@ -67,8 +81,8 @@ impl AssetSource for GravbayAssets {
         if path == BRAND_LOGO_PATH {
             return Ok(Some(Cow::Borrowed(BRAND_LOGO_BYTES)));
         }
-        if path == TELEGRAM_ICON_PATH {
-            return Ok(Some(Cow::Borrowed(TELEGRAM_ICON_BYTES)));
+        if let Some((_, bytes)) = CUSTOM_SVGS.iter().find(|(p, _)| *p == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
         }
         if let Ok(Some(bytes)) = ExtraIcons.load(path) {
             return Ok(Some(bytes));
@@ -82,8 +96,10 @@ impl AssetSource for GravbayAssets {
         if BRAND_LOGO_PATH.starts_with(path) {
             items.push(BRAND_LOGO_PATH.into());
         }
-        if TELEGRAM_ICON_PATH.starts_with(path) {
-            items.push(TELEGRAM_ICON_PATH.into());
+        for (svg_path, _) in CUSTOM_SVGS {
+            if svg_path.starts_with(path) {
+                items.push((*svg_path).into());
+            }
         }
         Ok(items)
     }
@@ -188,14 +204,15 @@ mod tests {
             .unwrap_or_default();
         assert!(logo.starts_with(&[0x89, b'P', b'N', b'G']));
 
-        let tg = GravbayAssets
-            .load(TELEGRAM_ICON_PATH)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        assert!(std::str::from_utf8(&tg)
-            .unwrap_or_default()
-            .contains("<svg"));
+        for path in [TELEGRAM_ICON_PATH, SHIELD_USER_ICON_PATH, USER_PLUS_ICON_PATH] {
+            let bytes = GravbayAssets.load(path).ok().flatten().unwrap_or_default();
+            assert!(
+                std::str::from_utf8(&bytes)
+                    .unwrap_or_default()
+                    .contains("<svg"),
+                "missing or invalid svg at {path}"
+            );
+        }
 
         for name in [
             IconName::Activity,

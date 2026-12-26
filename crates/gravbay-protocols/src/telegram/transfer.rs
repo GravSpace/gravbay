@@ -6,23 +6,22 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use grammers_client::client::DownloadIter;
 use grammers_client::message::InputMessage;
 use grammers_client::Client;
 use grammers_mtsender::InvocationError;
 use grammers_session::types::PeerRef;
-use gravbay_core::{CoreError, CoreResult, RemoteReader, RemoteWriter};
+use gravbay_core::{CoreError, CoreResult, RemoteWriter, SecretString};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use super::auth::map_inv_err;
 use super::caption::{format_caption_message, CaptionMeta};
+use super::crypto::{encrypt_empty, encrypt_file_blocking, DEFAULT_CHUNK_SIZE};
 use super::index::{DriveFileMeta, DriveIndex, DrivePart};
 
 /// Maximum Telegram document chunk size (~1.9 GiB, safely under the 2 GB standard limit).
 pub(super) const MAX_PART_SIZE: u64 = 1_900 * 1024 * 1024;
-const DOWNLOAD_CHUNK_SIZE: u64 = 512 * 1024;
 const MAX_FLOOD_SLEEP_SECS: u64 = 60;
 
 /// Retry a Telegram RPC when hit by a bounded `FLOOD_WAIT_X` response.
@@ -59,114 +58,6 @@ pub(super) fn locate_part(parts: &[DrivePart], offset: u64) -> Option<(usize, u6
     None
 }
 
-/// Multi-part streaming reader joining `DrivePart` messages seamlessly.
-pub(super) struct TelegramReader {
-    client: Client,
-    peer: PeerRef,
-    parts: Vec<DrivePart>,
-    part_idx: usize,
-    intra_skip: u64,
-    iter: Option<DownloadIter>,
-    pending: Vec<u8>,
-    cursor: usize,
-}
-
-impl TelegramReader {
-    pub(super) fn open(client: Client, peer: PeerRef, parts: Vec<DrivePart>, offset: u64) -> Self {
-        let (part_idx, intra_skip) = locate_part(&parts, offset).unwrap_or((parts.len(), 0));
-        Self {
-            client,
-            peer,
-            parts,
-            part_idx,
-            intra_skip,
-            iter: None,
-            pending: Vec::new(),
-            cursor: 0,
-        }
-    }
-
-    async fn open_next_part(&mut self) -> CoreResult<bool> {
-        let Some(part) = self.parts.get(self.part_idx) else {
-            return Ok(false);
-        };
-        let msg_id = part.message_id;
-        let client = self.client.clone();
-        let peer = self.peer;
-        let ids = [msg_id];
-        let msgs = with_flood_wait(|| client.get_messages_by_id(peer, &ids)).await?;
-        let Some(Some(msg)) = msgs.into_iter().next() else {
-            return Err(CoreError::NotFound {
-                path: format!("telegram message {msg_id}"),
-            });
-        };
-        let Some(media) = msg.media() else {
-            return Err(CoreError::Connection {
-                message: format!("telegram message {msg_id} has no media payload"),
-            });
-        };
-        let chunks_to_skip = (self.intra_skip / DOWNLOAD_CHUNK_SIZE) as i32;
-        self.intra_skip %= DOWNLOAD_CHUNK_SIZE;
-        let mut iter = self.client.iter_download(&media);
-        if chunks_to_skip > 0 {
-            iter = iter.skip_chunks(chunks_to_skip);
-        }
-        self.iter = Some(iter);
-        self.part_idx += 1;
-        Ok(true)
-    }
-}
-
-#[async_trait]
-impl RemoteReader for TelegramReader {
-    async fn read_next(&mut self, max_len: usize) -> CoreResult<Vec<u8>> {
-        if max_len == 0 {
-            return Ok(Vec::new());
-        }
-        while self.cursor >= self.pending.len() {
-            if self.iter.is_none() && !self.open_next_part().await? {
-                return Ok(Vec::new());
-            }
-            let next = match self.iter.as_mut() {
-                Some(it) => it.next().await.map_err(map_inv_err)?,
-                None => None,
-            };
-            match next {
-                Some(chunk) => {
-                    if self.intra_skip > 0 {
-                        let drop_n = self.intra_skip.min(chunk.len() as u64) as usize;
-                        self.intra_skip -= drop_n as u64;
-                        if drop_n >= chunk.len() {
-                            continue;
-                        }
-                        self.pending = chunk[drop_n..].to_vec();
-                    } else if chunk.len() <= max_len {
-                        return Ok(chunk);
-                    } else {
-                        self.pending = chunk;
-                    }
-                    self.cursor = 0;
-                }
-                None => {
-                    self.iter = None;
-                }
-            }
-        }
-        let end = (self.cursor + max_len).min(self.pending.len());
-        if self.cursor == 0 && end == self.pending.len() {
-            Ok(std::mem::take(&mut self.pending))
-        } else {
-            let slice = self.pending[self.cursor..end].to_vec();
-            self.cursor = end;
-            if self.cursor >= self.pending.len() {
-                self.pending.clear();
-                self.cursor = 0;
-            }
-            Ok(slice)
-        }
-    }
-}
-
 /// Callback invoked when a Telegram upload completes so the manifest can be updated.
 pub(super) type OnFinishFn = Arc<
     dyn Fn(
@@ -190,9 +81,13 @@ pub(super) struct TelegramWriter {
     next_part_index: u32,
     on_finish: OnFinishFn,
     index: Arc<Mutex<DriveIndex>>,
+    encryption_passphrase: Option<SecretString>,
+    sender_id: Option<i64>,
+    topic_id: Option<i32>,
 }
 
 impl TelegramWriter {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         client: Client,
         peer: PeerRef,
@@ -201,6 +96,9 @@ impl TelegramWriter {
         expected_size: Option<u64>,
         index: Arc<Mutex<DriveIndex>>,
         on_finish: OnFinishFn,
+        encryption_passphrase: Option<SecretString>,
+        sender_id: Option<i64>,
+        topic_id: Option<i32>,
     ) -> Self {
         Self {
             client,
@@ -214,6 +112,9 @@ impl TelegramWriter {
             next_part_index: 0,
             on_finish,
             index,
+            encryption_passphrase,
+            sender_id,
+            topic_id,
         }
     }
 
@@ -256,17 +157,45 @@ impl TelegramWriter {
             self.file_name.clone()
         };
 
-        let mut reader = File::open(&tmp_path).await?;
+        let (upload_path, upload_len, enc_tmp) =
+            if let Some(pass) = self.encryption_passphrase.clone() {
+                let enc_path = tmp_path.with_extension("part.enc");
+                let src_c = tmp_path.clone();
+                let dst_c = enc_path.clone();
+                let enc_res = tokio::task::spawn_blocking(move || {
+                    encrypt_file_blocking(&src_c, &dst_c, &pass, DEFAULT_CHUNK_SIZE)
+                })
+                .await
+                .map_err(|e| CoreError::Connection {
+                    message: format!("encryption task failed: {e}"),
+                })?;
+                let _ = fs::remove_file(&tmp_path).await;
+                let enc_len = match enc_res {
+                    Ok(len) => len,
+                    Err(err) => {
+                        let _ = fs::remove_file(&enc_path).await;
+                        return Err(err);
+                    }
+                };
+                (enc_path.clone(), enc_len, Some(enc_path))
+            } else {
+                (tmp_path.clone(), part_len, None)
+            };
+
+        let mut reader = File::open(&upload_path).await?;
         reader.seek(std::io::SeekFrom::Start(0)).await?;
         let uploaded = self
             .client
-            .upload_stream(&mut reader, part_len as usize, part_name)
+            .upload_stream(&mut reader, upload_len as usize, part_name)
             .await
             .map_err(|e| CoreError::Connection {
                 message: format!("Telegram upload failed for {}: {e}", self.remote_path),
             });
         drop(reader);
-        let _ = fs::remove_file(&tmp_path).await;
+        let _ = fs::remove_file(&upload_path).await;
+        if let Some(enc_path) = enc_tmp {
+            let _ = fs::remove_file(&enc_path).await;
+        }
         let uploaded = uploaded?;
 
         let caption = format_caption_message(&CaptionMeta {
@@ -278,11 +207,13 @@ impl TelegramWriter {
         });
         let client = self.client.clone();
         let peer = self.peer;
+        let topic_id = self.topic_id;
         let msg = with_flood_wait(|| {
             let input = InputMessage::new()
                 .text(caption.text.clone())
                 .fmt_entities(caption.entities.clone())
-                .document(uploaded.clone());
+                .document(uploaded.clone())
+                .reply_to(topic_id);
             client.send_message(peer, input)
         })
         .await?;
@@ -302,21 +233,33 @@ impl TelegramWriter {
             parts: 1,
             part_size: 0,
         });
-        let mut empty = std::io::Cursor::new(Vec::<u8>::new());
+        let payload = if let Some(pass) = self.encryption_passphrase.clone() {
+            tokio::task::spawn_blocking(move || encrypt_empty(&pass))
+                .await
+                .map_err(|e| CoreError::Connection {
+                    message: format!("encryption task failed: {e}"),
+                })??
+        } else {
+            Vec::new()
+        };
+        let payload_len = payload.len();
+        let mut cursor = std::io::Cursor::new(payload);
         let uploaded = self
             .client
-            .upload_stream(&mut empty, 0, self.file_name.clone())
+            .upload_stream(&mut cursor, payload_len, self.file_name.clone())
             .await
             .map_err(|e| CoreError::Connection {
                 message: format!("Telegram empty upload failed: {e}"),
             })?;
         let client = self.client.clone();
         let peer = self.peer;
+        let topic_id = self.topic_id;
         let msg = with_flood_wait(|| {
             let input = InputMessage::new()
                 .text(caption.text.clone())
                 .fmt_entities(caption.entities.clone())
-                .document(uploaded.clone());
+                .document(uploaded.clone())
+                .reply_to(topic_id);
             client.send_message(peer, input)
         })
         .await?;
@@ -357,6 +300,8 @@ impl RemoteWriter for TelegramWriter {
             size: self.total_written,
             modified_unix: Some(Utc::now().timestamp()),
             parts: std::mem::take(&mut self.uploaded),
+            unmanaged: false,
+            sender_id: self.sender_id,
         };
         let old_ids = {
             let mut idx = self.index.lock().await;

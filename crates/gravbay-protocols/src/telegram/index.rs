@@ -1,14 +1,20 @@
-//! Virtual folder tree, pinned JSON manifest, and caption recovery for Telegram Drive.
+//! Virtual folder tree, `O(k)` parent-child lookup, and `/Inbox` direct upload indexing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use gravbay_core::{CoreError, CoreResult, EntryKind, RemoteEntry, RemotePath};
 use serde::{Deserialize, Serialize};
 
-use super::caption::parse_caption;
+use super::caption::CaptionMeta;
 
-pub(super) const MANIFEST_FILENAME: &str = "gravbay_index.json";
+pub(super) const INBOX_DIR: &str = "/Inbox";
+
+/// Return `true` for Gravbay manifest document filenames so they stay hidden from `/Inbox`.
+pub(super) fn is_manifest_filename(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    matches!(l.as_str(), "gravbay_index.json" | "gravbay_index.json.gz" | "gravbay_index.db.gz" | "gravbay_index.db.gz.enc")
+}
 
 /// One uploaded Telegram message chunk belonging to a virtual file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,15 +31,40 @@ pub(super) struct DriveFileMeta {
     #[serde(default)]
     pub(super) modified_unix: Option<i64>,
     pub(super) parts: Vec<DrivePart>,
+    /// True when indexed from a direct Telegram upload without a `gravbay:v1` caption.
+    #[serde(default)]
+    pub(super) unmanaged: bool,
+    /// Sender bare user ID (used to allow contributors to delete only their own uploads).
+    #[serde(default)]
+    pub(super) sender_id: Option<i64>,
 }
 
-/// Serialized virtual filesystem index stored as a pinned `gravbay_index.json` document.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Serialized virtual filesystem index backed by a pinned manifest and local SQLite cache.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct DriveIndex {
     pub(super) version: u8,
+    #[serde(default)]
+    pub(super) last_synced_msg_id: i32,
     pub(super) folders: BTreeSet<String>,
     pub(super) files: BTreeMap<String, DriveFileMeta>,
+    #[serde(skip)]
+    children_dirs: HashMap<String, BTreeSet<String>>,
+    #[serde(skip)]
+    children_files: HashMap<String, BTreeSet<String>>,
+    #[serde(skip)]
+    known_msg_ids: HashSet<i32>,
 }
+
+impl PartialEq for DriveIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.last_synced_msg_id == other.last_synced_msg_id
+            && self.folders == other.folders
+            && self.files == other.files
+    }
+}
+
+impl Eq for DriveIndex {}
 
 impl Default for DriveIndex {
     fn default() -> Self {
@@ -41,9 +72,52 @@ impl Default for DriveIndex {
         folders.insert("/".to_string());
         Self {
             version: 1,
+            last_synced_msg_id: 0,
             folders,
             files: BTreeMap::new(),
+            children_dirs: HashMap::new(),
+            children_files: HashMap::new(),
+            known_msg_ids: HashSet::new(),
         }
+    }
+}
+
+fn split_parent_name(path: &str) -> Option<(&str, &str)> {
+    if path == "/" {
+        return None;
+    }
+    match path.rsplit_once('/') {
+        Some(("", name)) if !name.is_empty() => Some(("/", name)),
+        Some((parent, name)) if !name.is_empty() => Some((parent, name)),
+        _ => None,
+    }
+}
+
+fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '\0' | '\r' | '\n') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "file".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn dedup_inbox_name(base: &str, msg_id: i32) -> String {
+    match base.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+            format!("{stem}-{msg_id}.{ext}")
+        }
+        _ => format!("{base}-{msg_id}"),
     }
 }
 
@@ -53,53 +127,152 @@ impl DriveIndex {
             message: format!("failed to parse Telegram Drive manifest: {e}"),
         })?;
         idx.folders.insert("/".to_string());
+        idx.rebuild_runtime_indexes();
         Ok(idx)
     }
 
+    #[cfg(test)]
     pub(super) fn to_json(&self) -> CoreResult<Vec<u8>> {
         serde_json::to_vec(self).map_err(|e| CoreError::Connection {
             message: format!("failed to serialize Telegram Drive manifest: {e}"),
         })
     }
 
+    /// Rebuild `O(k)` child lookup maps and message ID deduplication set.
+    pub(super) fn rebuild_runtime_indexes(&mut self) {
+        self.children_dirs.clear();
+        self.children_files.clear();
+        self.known_msg_ids.clear();
+        for dir in &self.folders {
+            if let Some((parent, name)) = split_parent_name(dir) {
+                self.children_dirs
+                    .entry(parent.to_string())
+                    .or_default()
+                    .insert(name.to_string());
+            }
+        }
+        for (path, meta) in &self.files {
+            if let Some((parent, name)) = split_parent_name(path) {
+                self.children_files
+                    .entry(parent.to_string())
+                    .or_default()
+                    .insert(name.to_string());
+            }
+            for part in &meta.parts {
+                self.known_msg_ids.insert(part.message_id);
+            }
+        }
+    }
+
+    pub(super) fn has_message_id(&self, msg_id: i32) -> bool {
+        self.known_msg_ids.contains(&msg_id)
+    }
+
     /// Rebuild a virtual index from scanned `(message_id, caption_text)` pairs.
+    #[cfg(test)]
     pub(super) fn rebuild_from_captions(messages: &[(i32, String)]) -> Self {
         let mut idx = Self::default();
         for (msg_id, text) in messages {
-            let Some(meta) = parse_caption(text) else {
-                continue;
-            };
-            let Ok(path) = RemotePath::parse(&meta.path) else {
-                continue;
-            };
-            idx.ensure_parents(&path);
-            let entry = idx
-                .files
-                .entry(path.as_str().to_string())
-                .or_insert_with(|| DriveFileMeta {
-                    size: meta.size,
-                    modified_unix: None,
-                    parts: Vec::new(),
-                });
-            if !entry.parts.iter().any(|p| p.index == meta.part) {
-                entry.parts.push(DrivePart {
-                    index: meta.part,
-                    message_id: *msg_id,
-                    size: meta.part_size,
-                });
+            if let Some(meta) = super::caption::parse_caption(text) {
+                idx.merge_caption_part(*msg_id, &meta, None, None);
             }
-            entry.size = entry.size.max(meta.size);
-        }
-        for file in idx.files.values_mut() {
-            file.parts.sort_by_key(|p| p.index);
         }
         idx
+    }
+
+    /// Merge one parsed `gravbay:v1` message part into the index; returns `true` if newly added.
+    pub(super) fn merge_caption_part(
+        &mut self,
+        msg_id: i32,
+        meta: &CaptionMeta,
+        modified_unix: Option<i64>,
+        sender_id: Option<i64>,
+    ) -> bool {
+        let Ok(path) = RemotePath::parse(&meta.path) else {
+            return false;
+        };
+        let key = path.as_str().to_string();
+        self.ensure_parents(&path);
+        let entry = self
+            .files
+            .entry(key.clone())
+            .or_insert_with(|| DriveFileMeta {
+                size: meta.size,
+                modified_unix,
+                parts: Vec::new(),
+                unmanaged: false,
+                sender_id,
+            });
+        if entry.parts.iter().any(|p| p.index == meta.part || p.message_id == msg_id) {
+            return false;
+        }
+        entry.parts.push(DrivePart {
+            index: meta.part,
+            message_id: msg_id,
+            size: meta.part_size,
+        });
+        entry.parts.sort_by_key(|p| p.index);
+        entry.size = entry.size.max(meta.size);
+        if entry.modified_unix.is_none() {
+            entry.modified_unix = modified_unix;
+        }
+        if entry.sender_id.is_none() {
+            entry.sender_id = sender_id;
+        }
+        self.known_msg_ids.insert(msg_id);
+        if let Some((parent, name)) = split_parent_name(&key) {
+            self.children_files
+                .entry(parent.to_string())
+                .or_default()
+                .insert(name.to_string());
+        }
+        true
+    }
+
+    /// Index a direct upload under `/Inbox` with stable dedup.
+    pub(super) fn upsert_unmanaged_file(&mut self, msg_id: i32, raw_name: &str, size: u64, modified_unix: Option<i64>, sender_id: Option<i64>) -> bool {
+        self.upsert_unmanaged_in_dir(INBOX_DIR, msg_id, raw_name, size, modified_unix, sender_id)
+    }
+
+    /// Index a direct upload into `dir` (e.g. `/Inbox` or a Forum topic folder).
+    pub(super) fn upsert_unmanaged_in_dir(&mut self, dir: &str, msg_id: i32, raw_name: &str, size: u64, modified_unix: Option<i64>, sender_id: Option<i64>) -> bool {
+        if self.known_msg_ids.contains(&msg_id) { return false; }
+        let base = sanitize_filename(raw_name);
+        let d = dir.trim_end_matches('/');
+        let cand = format!("{d}/{base}");
+        let key = if self.files.contains_key(&cand) { format!("{d}/{}", dedup_inbox_name(&base, msg_id)) } else { cand };
+        if let Ok(folder_rp) = RemotePath::parse(d) { self.mkdir(&folder_rp); }
+        self.files.insert(key.clone(), DriveFileMeta {
+            size,
+            modified_unix,
+            parts: vec![DrivePart { index: 0, message_id: msg_id, size }],
+            unmanaged: true,
+            sender_id,
+        });
+        self.known_msg_ids.insert(msg_id);
+        if let Some((parent, name)) = split_parent_name(&key) {
+            self.children_files.entry(parent.to_string()).or_default().insert(name.to_string());
+        }
+        true
+    }
+
+    fn insert_folder_key(&mut self, key: String) -> bool {
+        let inserted = self.folders.insert(key.clone());
+        if inserted {
+            if let Some((parent, name)) = split_parent_name(&key) {
+                self.children_dirs
+                    .entry(parent.to_string())
+                    .or_default()
+                    .insert(name.to_string());
+            }
+        }
+        inserted
     }
 
     pub(super) fn ensure_parents(&mut self, path: &RemotePath) {
         let mut cur = path.parent();
         while let Some(dir) = cur {
-            let inserted = self.folders.insert(dir.as_str().to_string());
+            let inserted = self.insert_folder_key(dir.as_str().to_string());
             if !inserted || dir.is_root() {
                 break;
             }
@@ -115,26 +288,13 @@ impl DriveIndex {
                 path: key.to_string(),
             });
         }
-        let prefix = if key == "/" {
-            "/".to_string()
-        } else {
-            format!("{key}/")
-        };
-        let mut seen_dirs = BTreeSet::new();
         let mut entries = Vec::new();
-
-        for folder in &self.folders {
-            let Some(rest) = folder.strip_prefix(&prefix) else {
-                continue;
-            };
-            if rest.is_empty() || rest.contains('/') {
-                continue;
-            }
-            if seen_dirs.insert(rest.to_string()) {
-                let child = dir.join(rest)?;
+        if let Some(subdirs) = self.children_dirs.get(key) {
+            for name in subdirs {
+                let child = dir.join(name)?;
                 entries.push(RemoteEntry {
                     path: child,
-                    name: rest.to_string(),
+                    name: name.clone(),
                     kind: EntryKind::Directory,
                     size: None,
                     modified: None,
@@ -143,27 +303,24 @@ impl DriveIndex {
                 });
             }
         }
-
-        for (file_path, meta) in &self.files {
-            let Some(rest) = file_path.strip_prefix(&prefix) else {
-                continue;
-            };
-            if rest.is_empty() || rest.contains('/') {
-                continue;
+        if let Some(files) = self.children_files.get(key) {
+            for name in files {
+                let child = dir.join(name)?;
+                if let Some(meta) = self.files.get(child.as_str()) {
+                    let modified = meta
+                        .modified_unix
+                        .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));
+                    entries.push(RemoteEntry {
+                        path: child,
+                        name: name.clone(),
+                        kind: EntryKind::File,
+                        size: Some(meta.size),
+                        modified,
+                        permissions: None,
+                        owner: None,
+                    });
+                }
             }
-            let child = dir.join(rest)?;
-            let modified = meta
-                .modified_unix
-                .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));
-            entries.push(RemoteEntry {
-                path: child,
-                name: rest.to_string(),
-                kind: EntryKind::File,
-                size: Some(meta.size),
-                modified,
-                permissions: None,
-                owner: None,
-            });
         }
         Ok(entries)
     }
@@ -203,14 +360,32 @@ impl DriveIndex {
 
     pub(super) fn mkdir(&mut self, path: &RemotePath) {
         self.ensure_parents(path);
-        self.folders.insert(path.as_str().to_string());
+        self.insert_folder_key(path.as_str().to_string());
     }
 
     pub(super) fn upsert_file(&mut self, path: &RemotePath, meta: DriveFileMeta) -> Vec<i32> {
         self.ensure_parents(path);
+        let key = path.as_str().to_string();
+        for part in &meta.parts {
+            self.known_msg_ids.insert(part.message_id);
+        }
+        if let Some((parent, name)) = split_parent_name(&key) {
+            self.children_files
+                .entry(parent.to_string())
+                .or_default()
+                .insert(name.to_string());
+        }
         self.files
-            .insert(path.as_str().to_string(), meta)
-            .map(|old| old.parts.into_iter().map(|p| p.message_id).collect())
+            .insert(key, meta)
+            .map(|old| {
+                old.parts
+                    .into_iter()
+                    .map(|p| {
+                        self.known_msg_ids.remove(&p.message_id);
+                        p.message_id
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -220,6 +395,7 @@ impl DriveIndex {
         if let Some(meta) = self.files.remove(old_key) {
             self.ensure_parents(to);
             self.files.insert(new_key.to_string(), meta);
+            self.rebuild_runtime_indexes();
             return Ok(());
         }
         if !self.folders.contains(old_key) {
@@ -251,6 +427,7 @@ impl DriveIndex {
             self.files.insert(format!("{new_key}{suffix}"), v);
         }
         self.ensure_parents(to);
+        self.rebuild_runtime_indexes();
         Ok(())
     }
 
@@ -258,7 +435,9 @@ impl DriveIndex {
     pub(super) fn remove(&mut self, path: &RemotePath, recursive: bool) -> CoreResult<Vec<i32>> {
         let key = path.as_str();
         if let Some(meta) = self.files.remove(key) {
-            return Ok(meta.parts.into_iter().map(|p| p.message_id).collect());
+            let ids = meta.parts.into_iter().map(|p| p.message_id).collect();
+            self.rebuild_runtime_indexes();
+            return Ok(ids);
         }
         if !self.folders.contains(key) {
             return Err(CoreError::NotFound {
@@ -293,69 +472,7 @@ impl DriveIndex {
             self.folders.remove(&d);
         }
         self.folders.remove(key);
+        self.rebuild_runtime_indexes();
         Ok(msg_ids)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use gravbay_core::RemotePath;
-
-    use super::{DriveFileMeta, DriveIndex, DrivePart};
-    use crate::telegram::caption::{format_caption_message, CaptionMeta};
-
-    #[test]
-    fn mkdir_upsert_list_rename_and_remove_work() {
-        let mut idx = DriveIndex::default();
-        let docs = RemotePath::parse("/Docs").unwrap_or_else(|_| RemotePath::root());
-        idx.mkdir(&docs);
-        let file = docs
-            .join("notes.txt")
-            .unwrap_or_else(|_| RemotePath::root());
-        idx.upsert_file(
-            &file,
-            DriveFileMeta {
-                size: 42,
-                modified_unix: Some(1_700_000_000),
-                parts: vec![DrivePart {
-                    index: 0,
-                    message_id: 10,
-                    size: 42,
-                }],
-            },
-        );
-        let listed = idx.list(&docs).unwrap_or_default();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].name, "notes.txt");
-
-        let renamed = RemotePath::parse("/Archive").unwrap_or_else(|_| RemotePath::root());
-        assert!(idx.rename(&docs, &renamed).is_ok());
-        assert_eq!(idx.list(&renamed).unwrap_or_default().len(), 1);
-
-        let ids = idx.remove(&renamed, true).unwrap_or_default();
-        assert_eq!(ids, vec![10]);
-        assert!(idx.list(&RemotePath::root()).unwrap_or_default().is_empty());
-    }
-
-    #[test]
-    fn caption_roundtrip_and_multipart_rebuild() {
-        let c0 = format_caption_message(&CaptionMeta {
-            path: "/Videos/movie.mkv".to_string(),
-            size: 5_000,
-            part: 0,
-            parts: 2,
-            part_size: 3_000,
-        })
-        .text;
-        let c1 = r#"gravbay:v1 {"path":"/Videos/movie.mkv","size":5000,"part":1,"parts":2,"part_size":2000}"#.to_string();
-        let idx = DriveIndex::rebuild_from_captions(&[(102, c1), (101, c0)]);
-        let meta = idx.files.get("/Videos/movie.mkv");
-        assert!(meta.is_some());
-        if let Some(m) = meta {
-            assert_eq!(m.size, 5_000);
-            assert_eq!(m.parts.len(), 2);
-            assert_eq!(m.parts[0].message_id, 101);
-            assert_eq!(m.parts[1].message_id, 102);
-        }
     }
 }

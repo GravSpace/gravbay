@@ -62,6 +62,7 @@ pub struct GravbayApp {
     pub(crate) prompt_input: Option<Entity<InputState>>,
     pub(crate) bm_inputs: Option<BookmarkFormInputs>,
     pub(crate) tg_auth: Option<crate::app_telegram_auth::ActiveTelegramAuth>,
+    pub(crate) tg_access_input: Option<Entity<InputState>>,
     pub(crate) preview: Option<PreviewState>,
     pub(crate) preview_editor: Option<Entity<EditorState>>,
     pub(crate) preview_editor_sub: Option<Subscription>,
@@ -124,6 +125,7 @@ impl GravbayApp {
             prompt_input: None,
             bm_inputs: None,
             tg_auth: None,
+            tg_access_input: None,
             preview: None,
             preview_editor: None,
             preview_editor_sub: None,
@@ -155,6 +157,7 @@ impl GravbayApp {
         self.modal = None;
         self.prompt_input = None;
         self.bm_inputs = None;
+        self.tg_access_input = None;
         self.chmod_sub = None;
         self.copy_inputs.clear();
         self.copy_subs.clear();

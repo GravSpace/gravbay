@@ -19,6 +19,7 @@ mod app_ops;
 mod app_preview;
 mod app_settings;
 mod app_tabs;
+mod app_telegram_access;
 mod app_telegram_auth;
 mod app_transfers;
 mod app_update;

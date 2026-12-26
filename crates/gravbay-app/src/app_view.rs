@@ -6,7 +6,9 @@ use gpui_kit::{
 };
 
 use crate::app::{on_view, on_view_arg, GravbayApp};
-use crate::app_context_menu::{build_entry_menu, build_pane_menu, weak_app, EntryPermMode};
+use crate::app_context_menu::{
+    build_entry_menu, build_pane_menu, weak_app, EntryPermMode, MenuCaps,
+};
 use crate::app_ops::{spawn_connect, spawn_list_dir, spawn_tree_toggle};
 use crate::components::file_list::render_file_list;
 use crate::components::folder_tree::{render_folder_tree, FolderTreeCallbacks};
@@ -148,6 +150,9 @@ impl GravbayApp {
                 on_disconnect: on_view_arg(cx, |this, id: String, _, cx| {
                     this.disconnect_bookmark(&id, cx);
                 }),
+                on_manage_access: on_view_arg(cx, |this, id: String, w, cx| {
+                    this.open_telegram_access_for_bookmark(&id, w, cx);
+                }),
                 on_connect_new_tab: on_view_arg(cx, |this, id, _, cx| {
                     if let Some(bm) = this
                         .bookmarks
@@ -209,7 +214,7 @@ impl GravbayApp {
     ) -> impl IntoElement {
         let connected = self.tabs.active().fs.is_some();
         let show_hidden = self.tabs.active().browser.show_hidden;
-        let has_clipboard = self.clipboard.is_some();
+        let caps = tab_menu_caps(self.clipboard.is_some(), self.tabs.active().fs.as_deref());
         let weak = weak_app(cx);
         let body = if !connected {
             self.build_home_dashboard(p, cx).into_any_element()
@@ -233,7 +238,7 @@ impl GravbayApp {
             }));
         if connected {
             pane.context_menu(move |menu, _, _| {
-                build_pane_menu(p, menu, connected, show_hidden, has_clipboard, weak.clone())
+                build_pane_menu(p, menu, connected, show_hidden, caps, weak.clone())
             })
             .child(toolbar)
             .child(body)
@@ -247,7 +252,18 @@ impl GravbayApp {
         let tab = self.tabs.active();
         let selected = tab.browser.selected_entry();
         let can_edit = selected.is_some_and(|e| !e.is_dir());
+        let supports_write = tab
+            .fs
+            .as_ref()
+            .is_some_and(|fs| fs.capabilities().supports_write);
+        let supports_rename = tab
+            .fs
+            .as_ref()
+            .is_some_and(|fs| fs.capabilities().supports_rename);
         let perm_mode = tab_perm_mode(tab.fs.as_deref());
+        let access = tab.fs.as_ref().and_then(|fs| fs.access_summary());
+        let access_role_label = access.as_ref().map(|a| a.role_label.clone());
+        let can_open_access = access.is_some_and(|a| !a.is_saved_messages);
         let supports_chmod = !matches!(perm_mode, EntryPermMode::Unsupported(_));
         let perm_tooltip = match perm_mode {
             EntryPermMode::Posix => "Permissions (chmod)",
@@ -265,8 +281,12 @@ impl GravbayApp {
                 has_selection: selected.is_some(),
                 has_clipboard: self.clipboard.is_some(),
                 can_edit,
+                supports_write,
+                supports_rename,
                 supports_chmod,
                 perm_tooltip,
+                access_role_label,
+                can_open_access,
                 show_hidden: tab.browser.show_hidden,
                 compact_rows,
                 tree_view: tab.view_mode == BrowserViewMode::Tree,
@@ -334,6 +354,7 @@ impl GravbayApp {
                         cx.notify();
                     }
                 }),
+                on_open_access: on_view(cx, |this, w, cx| this.open_telegram_access_active(w, cx)),
                 on_toggle_hidden: on_view(cx, |this, _, cx| {
                     this.tabs.active_mut().browser.toggle_hidden();
                     cx.notify();
@@ -376,6 +397,7 @@ impl GravbayApp {
         let weak = weak_app(cx);
         let tab = self.tabs.active_mut();
         let perm_mode = tab_perm_mode(tab.fs.as_deref());
+        let caps = tab_menu_caps(has_clipboard, tab.fs.as_deref());
         if tab.fs.is_some() && tab.view_mode == BrowserViewMode::Tree {
             let rows = tab.tree.flatten_visible_cached(
                 &tab.browser.entries,
@@ -406,7 +428,7 @@ impl GravbayApp {
                         }
                     }),
                     on_context_menu: Box::new(move |menu, entry| {
-                        build_entry_menu(p, menu, entry, perm_mode, has_clipboard, weak.clone())
+                        build_entry_menu(p, menu, entry, perm_mode, caps, weak.clone())
                     }),
                 },
             )
@@ -446,11 +468,19 @@ impl GravbayApp {
                 }
             }),
             move |menu, _idx, entry| {
-                build_entry_menu(p, menu, entry, perm_mode, has_clipboard, weak.clone())
+                build_entry_menu(p, menu, entry, perm_mode, caps, weak.clone())
             },
         )
         .into_any_element()
     }
+}
+
+fn tab_menu_caps(has_clipboard: bool, fs: Option<&dyn gravbay_core::RemoteFs>) -> MenuCaps {
+    let (supports_write, supports_rename) = fs.map_or((false, false), |f| {
+        let c = f.capabilities();
+        (c.supports_write, c.supports_rename)
+    });
+    MenuCaps { has_clipboard, supports_write, supports_rename }
 }
 
 fn tab_perm_mode(fs: Option<&dyn gravbay_core::RemoteFs>) -> EntryPermMode {

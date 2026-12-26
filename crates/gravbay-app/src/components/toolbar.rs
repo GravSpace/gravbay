@@ -1,7 +1,5 @@
 //! Single-row 44 px content toolbar with monochrome Lucide file actions and view controls.
 
-use std::rc::Rc;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     div, px, rgba, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -9,6 +7,7 @@ use gpui_kit::{
 };
 
 use crate::components::chrome_ui::m3_tooltip;
+use crate::components::toolbar_controls::view_mode_segmented;
 use crate::components::UiCallback;
 use crate::icons::icon;
 use crate::theme::Palette;
@@ -19,8 +18,12 @@ pub struct ToolbarProps {
     pub has_selection: bool,
     pub has_clipboard: bool,
     pub can_edit: bool,
+    pub supports_write: bool,
+    pub supports_rename: bool,
     pub supports_chmod: bool,
     pub perm_tooltip: &'static str,
+    pub access_role_label: Option<String>,
+    pub can_open_access: bool,
     pub show_hidden: bool,
     pub compact_rows: bool,
     pub tree_view: bool,
@@ -41,6 +44,7 @@ pub struct ToolbarCallbacks {
     pub on_paste: UiCallback,
     pub on_copy_to_tabs: UiCallback,
     pub on_delete: UiCallback,
+    pub on_open_access: UiCallback,
     pub on_toggle_hidden: UiCallback,
     pub on_toggle_sort: UiCallback,
     pub on_toggle_density: UiCallback,
@@ -51,46 +55,70 @@ pub struct ToolbarCallbacks {
 /// Render the 44 px single-row action toolbar inside the rounded content pane.
 pub fn render_toolbar(p: Palette, props: ToolbarProps, cb: ToolbarCallbacks) -> impl IntoElement {
     let primary_label = if props.connected { "New" } else { "Connect" };
+    let primary_enabled = !props.connected || props.supports_rename;
     let primary_action = if props.connected {
         cb.on_new_folder
     } else {
         cb.on_new_bookmark
     };
 
+    let mut new_btn = div()
+        .id("tb-new")
+        .h(px(30.0))
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(999.0))
+        .bg(if primary_enabled {
+            p.primary_container
+        } else {
+            p.bg_selected
+        })
+        .child(icon(
+            IconName::CirclePlus,
+            15.0,
+            if primary_enabled {
+                p.on_primary_container
+            } else {
+                p.text_muted
+            },
+        ))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if primary_enabled {
+                    p.on_primary_container
+                } else {
+                    p.text_muted
+                })
+                .child(primary_label),
+        );
+    if primary_enabled {
+        new_btn = new_btn
+            .hover(move |s| s.opacity(0.92))
+            .cursor_pointer()
+            .on_click(move |_, w, cx| primary_action(w, cx));
+    }
+
     let left = div()
         .flex()
         .items_center()
         .gap(px(6.0))
-        .child(
-            div()
-                .id("tb-new")
-                .h(px(30.0))
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded(px(999.0))
-                .bg(p.primary_container)
-                .hover(move |s| s.opacity(0.92))
-                .cursor_pointer()
-                .on_click(move |_, w, cx| primary_action(w, cx))
-                .child(icon(IconName::CirclePlus, 15.0, p.on_primary_container))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.on_primary_container)
-                        .child(primary_label),
-                ),
-        )
+        .child(new_btn)
         .child(div().w(px(1.0)).h(px(18.0)).mx(px(4.0)).bg(p.border_subtle))
         .child(tool_icon_btn(
             p,
             "op-upload",
             IconName::Upload,
-            "Upload files",
+            if props.connected && !props.supports_write {
+                "Read-only access"
+            } else {
+                "Upload files"
+            },
             None,
-            props.connected,
+            props.connected && props.supports_write,
             false,
             false,
             cb.on_upload,
@@ -112,7 +140,7 @@ pub fn render_toolbar(p: Palette, props: ToolbarProps, cb: ToolbarCallbacks) -> 
             IconName::SquarePen,
             "Edit in-app",
             None,
-            props.connected && props.can_edit,
+            props.connected && props.can_edit && props.supports_write,
             false,
             false,
             cb.on_edit,
@@ -123,7 +151,7 @@ pub fn render_toolbar(p: Palette, props: ToolbarProps, cb: ToolbarCallbacks) -> 
             IconName::Pencil,
             "Rename",
             None,
-            props.has_selection,
+            props.has_selection && props.supports_rename,
             false,
             false,
             cb.on_rename,
@@ -164,7 +192,7 @@ pub fn render_toolbar(p: Palette, props: ToolbarProps, cb: ToolbarCallbacks) -> 
             } else {
                 "Ctrl+V"
             }),
-            props.connected && props.has_clipboard,
+            props.connected && props.has_clipboard && props.supports_write,
             false,
             false,
             cb.on_paste,
@@ -190,16 +218,48 @@ pub fn render_toolbar(p: Palette, props: ToolbarProps, cb: ToolbarCallbacks) -> 
             IconName::Trash,
             "Delete",
             None,
-            props.has_selection,
+            props.has_selection && props.supports_write,
             false,
             true,
             cb.on_delete,
         ));
 
-    let right = div()
-        .flex()
-        .items_center()
-        .gap(px(4.0))
+    let mut right = div().flex().items_center().gap(px(4.0));
+    let role_pill = props.access_role_label.or_else(|| {
+        (props.connected && !props.supports_write).then(|| "Read-only".to_string())
+    });
+    if let Some(label) = role_pill {
+        right = right.child(
+            div()
+                .h(px(22.0))
+                .px(px(8.0))
+                .mr(px(2.0))
+                .flex()
+                .items_center()
+                .rounded(px(999.0))
+                .bg(p.bg_selected)
+                .border_1()
+                .border_color(p.border_subtle)
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_muted)
+                .child(label),
+        );
+    }
+    if props.connected && props.can_open_access {
+        right = right.child(tool_icon_btn(
+            p,
+            "op-access",
+            IconName::ShieldUser,
+            "Manage access & members",
+            None,
+            true,
+            false,
+            false,
+            cb.on_open_access,
+        ));
+    }
+    right = right
         .child(tool_icon_btn(
             p,
             "op-hidden",
@@ -356,107 +416,4 @@ fn tool_icon_btn(
             .on_click(move |_, w, cx| on_click(w, cx));
     }
     el
-}
-
-fn view_mode_segmented(
-    p: Palette,
-    enabled: bool,
-    tree_view: bool,
-    on_toggle: UiCallback,
-) -> impl IntoElement {
-    let on_toggle = Rc::new(on_toggle);
-    let on_list = on_toggle.clone();
-    let on_tree = on_toggle;
-
-    let seg = |id: &'static str,
-               glyph: IconName,
-               label: &'static str,
-               active: bool,
-               tooltip: &'static str,
-               on_click: Rc<UiCallback>,
-               switch_when: bool| {
-        let transparent = rgba(0x00000000);
-        let fg = if !enabled {
-            p.text_muted
-        } else if active {
-            p.on_secondary_container
-        } else {
-            p.text_secondary
-        };
-        let mut el = div()
-            .id(id)
-            .h(px(24.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .rounded(px(999.0))
-            .bg(if enabled && active {
-                p.secondary_container
-            } else {
-                transparent
-            })
-            .tooltip(move |w, cx| m3_tooltip(p, tooltip, None).build(w, cx))
-            .child(icon(glyph, 13.0, fg))
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .font_weight(if enabled && active {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(fg)
-                    .child(label),
-            );
-        if enabled {
-            el = el
-                .cursor_pointer()
-                .hover(move |s| if active { s } else { s.bg(p.bg_hover) })
-                .on_click(move |_, w, cx| {
-                    if switch_when {
-                        on_click(w, cx);
-                    }
-                });
-        }
-        el
-    };
-
-    div()
-        .id("op-view-mode")
-        .h(px(28.0))
-        .p(px(2.0))
-        .flex()
-        .items_center()
-        .gap(px(1.0))
-        .rounded(px(999.0))
-        .bg(p.bg_pill_idle)
-        .border_1()
-        .border_color(p.border_subtle)
-        .child(seg(
-            "op-view-list",
-            IconName::List,
-            "List",
-            !tree_view,
-            if enabled {
-                "List view"
-            } else {
-                "Connect to a server to switch view"
-            },
-            on_list,
-            tree_view,
-        ))
-        .child(seg(
-            "op-view-tree",
-            IconName::FolderTree,
-            "Tree",
-            tree_view,
-            if enabled {
-                "Folder tree view"
-            } else {
-                "Connect to a server to switch view"
-            },
-            on_tree,
-            !tree_view,
-        ))
 }

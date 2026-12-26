@@ -35,6 +35,7 @@ pub struct BookmarkFormInputs {
     pub base_path: Entity<InputState>,
     pub api_id: Entity<InputState>,
     pub chat_id: Entity<InputState>,
+    pub enc_passphrase: Entity<InputState>,
 }
 
 /// Actions emitted by the bookmark modal.
@@ -43,6 +44,10 @@ pub struct BookmarkModalCallbacks {
     pub on_auth_mode: ArgCallback<&'static str>,
     pub on_toggle_tls: UiCallback,
     pub on_toggle_path_style: UiCallback,
+    pub on_tg_target: ArgCallback<gravbay_core::TelegramTarget>,
+    pub on_toggle_encrypt: UiCallback,
+    pub on_toggle_topics: UiCallback,
+    pub on_import_bundle: UiCallback,
     pub on_test: UiCallback,
     pub on_save: UiCallback,
     pub on_cancel: UiCallback,
@@ -116,7 +121,15 @@ pub fn render_bookmark_modal(
                 p,
                 &inputs.api_id,
                 &inputs.password,
+                draft.tg_target,
                 &inputs.chat_id,
+                draft.encrypt_files,
+                draft.use_topics,
+                &inputs.enc_passphrase,
+                cb.on_tg_target,
+                cb.on_toggle_encrypt,
+                cb.on_toggle_topics,
+                cb.on_import_bundle,
             ),
         ),
         ProtocolKind::S3 => form

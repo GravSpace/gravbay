@@ -10,16 +10,19 @@ pub mod error;
 pub mod fs;
 pub mod host_key;
 pub mod path;
+pub mod share_key;
 pub mod ssh_config;
 
-pub use bookmark::{AuthMethod, Bookmark, BookmarkGroup, ProtocolKind};
+pub use bookmark::{AuthMethod, Bookmark, BookmarkGroup, ProtocolKind, TelegramTarget};
 pub use config::{AppConfig, ConflictRule, RowDensity, ThemeMode};
 pub use credentials::{CredentialStore, MemoryCredentialStore, SecretString};
 pub use entry::{EntryKind, Permissions, RemoteEntry};
 pub use error::{CoreError, CoreResult};
 pub use fs::{
-    FsCapabilities, MultipartResumeState, RemoteFs, RemoteReader, RemoteWriter, UploadPartRecord,
+    FsCapabilities, MemberRole, MultipartResumeState, RemoteAccessSnapshot, RemoteAccessSummary,
+    RemoteFs, RemoteInviteLink, RemoteMember, RemoteReader, RemoteWriter, UploadPartRecord,
 };
 pub use host_key::{format_sha256_fingerprint, HostKeyStatus, HostKeyStore};
 pub use path::RemotePath;
+pub use share_key::{TelegramShareBundle, SHARE_BUNDLE_PREFIX};
 pub use ssh_config::{parse_ssh_config, SshHostEntry};

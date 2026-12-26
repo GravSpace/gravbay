@@ -112,10 +112,18 @@ pub(crate) fn spawn_test_connection(
     app: &mut GravbayApp,
     bookmark: Bookmark,
     transient_secret: Option<SecretString>,
+    transient_enc_passphrase: Option<SecretString>,
     cx: &mut Context<GravbayApp>,
 ) {
     if let Some(secret) = transient_secret {
         if let Err(err) = KeyringStore.set_secret(&bookmark.keychain_key(), &secret) {
+            app.show_toast(Toast::error(err.to_string()));
+            cx.notify();
+            return;
+        }
+    }
+    if let Some(pass) = transient_enc_passphrase {
+        if let Err(err) = KeyringStore.set_secret(&bookmark.encryption_keychain_key(), &pass) {
             app.show_toast(Toast::error(err.to_string()));
             cx.notify();
             return;

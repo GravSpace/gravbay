@@ -252,6 +252,7 @@ impl GravbayApp {
         match self.modal.as_ref()? {
             ActiveModal::BookmarkForm(draft) => self.render_bm_modal(p, draft, cx),
             ActiveModal::TelegramLogin(draft) => self.render_tg_login_modal(p, draft, cx),
+            ActiveModal::TelegramAccess(draft) => self.render_tg_access_modal(p, draft, cx),
             ActiveModal::HostKeyConfirm(prompt) => Some(
                 render_host_key_modal(
                     p,

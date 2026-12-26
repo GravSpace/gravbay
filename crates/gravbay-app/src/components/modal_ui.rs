@@ -31,7 +31,7 @@ pub fn modal_shell(
     body: impl IntoElement,
     footer: impl IntoElement,
 ) -> impl IntoElement {
-    modal_shell_inner(p, header, None, on_close, body, footer)
+    modal_shell_inner(p, header, None, None, on_close, body, footer)
 }
 
 /// Variant of [`modal_shell`] accepting a bundled SVG asset path for the header glyph.
@@ -43,13 +43,35 @@ pub fn modal_shell_svg(
     body: impl IntoElement,
     footer: impl IntoElement,
 ) -> impl IntoElement {
-    modal_shell_inner(p, header, Some(svg_path), on_close, body, footer)
+    modal_shell_inner(p, header, Some(svg_path), None, on_close, body, footer)
+}
+
+/// Variant of [`modal_shell_svg`] with a custom tonal container tint for the header icon box.
+pub fn modal_shell_svg_tinted(
+    p: Palette,
+    header: ModalHeader,
+    svg_path: &'static str,
+    icon_bg: gpui_kit::Rgba,
+    on_close: Option<UiCallback>,
+    body: impl IntoElement,
+    footer: impl IntoElement,
+) -> impl IntoElement {
+    modal_shell_inner(
+        p,
+        header,
+        Some(svg_path),
+        Some(icon_bg),
+        on_close,
+        body,
+        footer,
+    )
 }
 
 fn modal_shell_inner(
     p: Palette,
     header: ModalHeader,
     custom_svg: Option<&'static str>,
+    icon_bg: Option<gpui_kit::Rgba>,
     on_close: Option<UiCallback>,
     body: impl IntoElement,
     footer: impl IntoElement,
@@ -103,18 +125,24 @@ fn modal_shell_inner(
         })
     };
     if let Some(el) = header_icon {
+        let box_bg = icon_bg.unwrap_or(p.bg_pill_idle);
+        let box_border = if icon_bg.is_some() {
+            p.border_pill_active
+        } else {
+            p.border_subtle
+        };
         head_row = head_row.child(
             div()
-                .w(px(32.0))
-                .h(px(32.0))
+                .w(px(36.0))
+                .h(px(36.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(9.0))
-                .bg(p.bg_pill_idle)
+                .rounded(px(12.0))
+                .bg(box_bg)
                 .border_1()
-                .border_color(p.border_subtle)
+                .border_color(box_border)
                 .child(el),
         );
     }

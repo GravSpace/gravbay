@@ -27,6 +27,7 @@ pub struct SidebarCallbacks {
     pub on_connect: ArgCallback<String>,
     pub on_reconnect: ArgCallback<String>,
     pub on_disconnect: ArgCallback<String>,
+    pub on_manage_access: ArgCallback<String>,
     pub on_connect_new_tab: ArgCallback<String>,
     pub on_new: UiCallback,
     pub on_import_ssh: UiCallback,
@@ -328,6 +329,14 @@ fn render_bookmark_row(
     let id_edit_btn = bm.id.clone();
     let cb_click = cb.clone();
     let cb_menu = cb.clone();
+    let show_access = connected
+        && matches!(
+            bm.auth,
+            gravbay_core::AuthMethod::Telegram {
+                target,
+                ..
+            } if target != gravbay_core::TelegramTarget::SavedMessages
+        );
     let cb_edit_btn = cb;
 
     let mut trailing = div().flex_shrink_0().flex().items_center().gap(px(4.0));
@@ -391,7 +400,7 @@ fn render_bookmark_row(
             }
         })
         .context_menu(move |menu, _, _| {
-            build_bookmark_menu(p, menu, id_menu.clone(), conn_state, cb_menu.clone())
+            build_bookmark_menu(p, menu, id_menu.clone(), conn_state, show_access, cb_menu.clone())
         })
         .child(
             div()

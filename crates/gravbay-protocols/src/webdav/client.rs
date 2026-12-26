@@ -177,6 +177,7 @@ impl RemoteFs for WebDavClient {
             supports_resume_download: true,
             supports_resume_upload: false,
             supports_rename: true,
+            supports_write: true,
         }
     }
 

@@ -19,19 +19,30 @@ pub(crate) enum EntryPermMode {
     Unsupported(&'static str),
 }
 
+/// Capability flags shared by file-row and browser-pane context menus.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MenuCaps {
+    pub(crate) has_clipboard: bool,
+    pub(crate) supports_write: bool,
+    pub(crate) supports_rename: bool,
+}
+
 /// Populate the context menu for a file or folder row.
 pub(crate) fn build_entry_menu(
     p: Palette,
     menu: PopupMenu,
     entry: RemoteEntry,
     perm_mode: EntryPermMode,
-    has_clipboard: bool,
+    caps: MenuCaps,
     view: WeakEntity<GravbayApp>,
 ) -> PopupMenu {
     let menu = styled_menu(menu);
     let is_dir = entry.is_dir();
     let v_open = view.clone();
     let e_open = entry.clone();
+    let has_clipboard = caps.has_clipboard;
+    let supports_write = caps.supports_write;
+    let supports_rename = caps.supports_rename;
 
     let mut menu = if is_dir {
         menu.item(m3_menu_item(
@@ -55,7 +66,7 @@ pub(crate) fn build_entry_menu(
             "New folder",
             None,
             false,
-            false,
+            !supports_rename,
             {
                 let v = view.clone();
                 move |_, w, cx| {
@@ -103,7 +114,7 @@ pub(crate) fn build_entry_menu(
             "Edit in-app",
             None,
             false,
-            false,
+            !supports_write,
             move |_, _, cx| {
                 let e = e_edit.clone();
                 let _ = v_edit.update(cx, |app, cx| {
@@ -152,7 +163,7 @@ pub(crate) fn build_entry_menu(
         "Rename",
         Some("F2"),
         false,
-        false,
+        !supports_rename,
         move |_, w, cx| {
             let e = e_ren.clone();
             let _ = v_ren.update(cx, |app, cx| {
@@ -245,7 +256,7 @@ pub(crate) fn build_entry_menu(
         paste_label,
         paste_hint,
         false,
-        !has_clipboard,
+        !(has_clipboard && supports_write),
         move |_, _, cx| {
             let e = e_paste.clone();
             let _ = v_paste.update(cx, |app, cx| {
@@ -314,7 +325,7 @@ pub(crate) fn build_entry_menu(
         "Delete",
         del_hint,
         true,
-        false,
+        !supports_write,
         move |_, _, cx| {
             let e = e_del.clone();
             let _ = v_del.update(cx, |app, cx| {
@@ -336,9 +347,12 @@ pub(crate) fn build_pane_menu(
     menu: PopupMenu,
     connected: bool,
     show_hidden: bool,
-    has_clipboard: bool,
+    caps: MenuCaps,
     view: WeakEntity<GravbayApp>,
 ) -> PopupMenu {
+    let has_clipboard = caps.has_clipboard;
+    let supports_write = caps.supports_write;
+    let supports_rename = caps.supports_rename;
     let paste_hint = if cfg!(target_os = "macos") {
         Some("⌘V")
     } else {
@@ -356,7 +370,7 @@ pub(crate) fn build_pane_menu(
             "Paste here",
             paste_hint,
             false,
-            !(connected && has_clipboard),
+            !(connected && has_clipboard && supports_write),
             move |_, _, cx| {
                 let _ = v_paste.update(cx, |app, cx| app.paste_clipboard_here(cx));
             },
@@ -368,7 +382,7 @@ pub(crate) fn build_pane_menu(
             "New folder",
             None,
             false,
-            !connected,
+            !(connected && supports_rename),
             move |_, w, cx| {
                 let _ = v_new.update(cx, |app, cx| {
                     app.open_prompt(
@@ -389,7 +403,7 @@ pub(crate) fn build_pane_menu(
             "Upload files…",
             None,
             false,
-            !connected,
+            !(connected && supports_write),
             move |_, _, cx| {
                 let _ = v_up.update(cx, |app, cx| app.prompt_upload_files(cx));
             },

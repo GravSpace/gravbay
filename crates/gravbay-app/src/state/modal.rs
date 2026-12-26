@@ -20,6 +20,7 @@ pub enum TestConnState {
 pub enum ActiveModal {
     BookmarkForm(BookmarkDraft),
     TelegramLogin(crate::state::telegram::TelegramAuthDraft),
+    TelegramAccess(crate::state::telegram::TelegramAccessDraft),
     HostKeyConfirm(HostKeyPrompt),
     Conflict(PendingConflict),
     ConfirmDelete {
@@ -107,7 +108,11 @@ pub struct BookmarkDraft {
     pub endpoint: String,
     pub base_path: String,
     pub api_id: String,
+    pub tg_target: gravbay_core::TelegramTarget,
     pub chat_id: String,
+    pub encrypt_files: bool,
+    pub use_topics: bool,
+    pub enc_passphrase: String,
     pub force_path_style: bool,
     pub use_tls: Option<bool>,
     pub implicit_tls: bool,
@@ -132,7 +137,11 @@ impl BookmarkDraft {
             endpoint: String::new(),
             base_path: String::new(),
             api_id: String::new(),
+            tg_target: gravbay_core::TelegramTarget::Channel,
             chat_id: String::new(),
+            encrypt_files: false,
+            use_topics: false,
+            enc_passphrase: String::new(),
             force_path_style: false,
             use_tls: None,
             implicit_tls: false,
@@ -141,43 +150,65 @@ impl BookmarkDraft {
     }
 
     pub fn from_bookmark(bm: &Bookmark) -> Self {
-        let (auth_mode, key_path, username, api_id, chat_id) = match &bm.auth {
-            AuthMethod::Password => (
-                "password",
-                String::new(),
-                bm.username.clone(),
-                String::new(),
-                String::new(),
-            ),
-            AuthMethod::SshKey { key_path } => (
-                "ssh_key",
-                key_path.display().to_string(),
-                bm.username.clone(),
-                String::new(),
-                String::new(),
-            ),
-            AuthMethod::SshAgent => (
-                "ssh_agent",
-                String::new(),
-                bm.username.clone(),
-                String::new(),
-                String::new(),
-            ),
-            AuthMethod::S3AccessKey { access_key_id } => (
-                "s3_key",
-                String::new(),
-                access_key_id.clone(),
-                String::new(),
-                String::new(),
-            ),
-            AuthMethod::Telegram { api_id, chat_id } => (
-                "telegram",
-                String::new(),
-                bm.username.clone(),
-                api_id.to_string(),
-                chat_id.map(|c| c.to_string()).unwrap_or_default(),
-            ),
-        };
+        let (auth_mode, key_path, username, api_id, tg_target, chat_id, encrypt_files, use_topics) =
+            match &bm.auth {
+                AuthMethod::Password => (
+                    "password",
+                    String::new(),
+                    bm.username.clone(),
+                    String::new(),
+                    gravbay_core::TelegramTarget::Channel,
+                    String::new(),
+                    false,
+                    false,
+                ),
+                AuthMethod::SshKey { key_path } => (
+                    "ssh_key",
+                    key_path.display().to_string(),
+                    bm.username.clone(),
+                    String::new(),
+                    gravbay_core::TelegramTarget::Channel,
+                    String::new(),
+                    false,
+                    false,
+                ),
+                AuthMethod::SshAgent => (
+                    "ssh_agent",
+                    String::new(),
+                    bm.username.clone(),
+                    String::new(),
+                    gravbay_core::TelegramTarget::Channel,
+                    String::new(),
+                    false,
+                    false,
+                ),
+                AuthMethod::S3AccessKey { access_key_id } => (
+                    "s3_key",
+                    String::new(),
+                    access_key_id.clone(),
+                    String::new(),
+                    gravbay_core::TelegramTarget::Channel,
+                    String::new(),
+                    false,
+                    false,
+                ),
+                AuthMethod::Telegram {
+                    api_id,
+                    target,
+                    chat_id,
+                    encrypt_files,
+                    use_topics,
+                } => (
+                    "telegram",
+                    String::new(),
+                    bm.username.clone(),
+                    api_id.to_string(),
+                    *target,
+                    chat_id.map(|c| c.to_string()).unwrap_or_default(),
+                    *encrypt_files,
+                    *use_topics,
+                ),
+            };
         Self {
             id: Some(bm.id.clone()),
             name: bm.name.clone(),
@@ -194,7 +225,11 @@ impl BookmarkDraft {
             endpoint: bm.endpoint.clone().unwrap_or_default(),
             base_path: bm.initial_path.clone().unwrap_or_default(),
             api_id,
+            tg_target,
             chat_id,
+            encrypt_files,
+            use_topics,
+            enc_passphrase: String::new(),
             force_path_style: bm.force_path_style,
             use_tls: bm.use_tls,
             implicit_tls: bm.implicit_tls,
@@ -253,7 +288,9 @@ impl BookmarkDraft {
             if api_id <= 0 {
                 return Err("Telegram API ID must be a positive integer.".to_string());
             }
-            let chat_id = if self.chat_id.trim().is_empty() {
+            let chat_id = if self.tg_target == gravbay_core::TelegramTarget::SavedMessages
+                || self.chat_id.trim().is_empty()
+            {
                 None
             } else {
                 Some(
@@ -263,7 +300,19 @@ impl BookmarkDraft {
                         .map_err(|_| "Channel ID must be a numeric ID or blank.".to_string())?,
                 )
             };
-            AuthMethod::Telegram { api_id, chat_id }
+            if self.encrypt_files && self.id.is_none() && self.enc_passphrase.is_empty() {
+                return Err(
+                    "Encryption passphrase is required when encryption is enabled.".to_string(),
+                );
+            }
+            AuthMethod::Telegram {
+                api_id,
+                target: self.tg_target,
+                chat_id,
+                encrypt_files: self.encrypt_files,
+                use_topics: self.tg_target == gravbay_core::TelegramTarget::Supergroup
+                    && self.use_topics,
+            }
         } else if is_s3 {
             AuthMethod::S3AccessKey {
                 access_key_id: self.username.trim().to_string(),

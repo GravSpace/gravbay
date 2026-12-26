@@ -47,6 +47,19 @@ impl ProtocolKind {
     }
 }
 
+/// Storage destination for a Telegram Drive bookmark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TelegramTarget {
+    /// Dedicated private broadcast channel (`chat_id` or auto-created `"Gravbay Drive"`).
+    #[default]
+    Channel,
+    /// Dedicated private megagroup/supergroup (supports non-admin member uploads).
+    Supergroup,
+    /// Logged-in user's Saved Messages chat (`PeerSelf`).
+    SavedMessages,
+}
+
 /// Authentication mechanism referenced by a bookmark.
 ///
 /// Secrets (passwords, key passphrases, S3 secret keys) live exclusively
@@ -72,9 +85,18 @@ pub enum AuthMethod {
     Telegram {
         /// Telegram application `api_id` from `my.telegram.org`.
         api_id: i32,
+        /// Target chat mode (`Channel` by default, or `SavedMessages`).
+        #[serde(default)]
+        target: TelegramTarget,
         /// Optional target channel ID (`None` auto-creates/uses private `"Gravbay Drive"` channel).
         #[serde(default)]
         chat_id: Option<i64>,
+        /// Encrypt uploaded file payloads client-side (passphrase lives in OS keychain).
+        #[serde(default)]
+        encrypt_files: bool,
+        /// Map top-level folders to native Telegram Forum Topics (Supergroup with Topics only).
+        #[serde(default)]
+        use_topics: bool,
     },
 }
 
@@ -174,6 +196,12 @@ impl Bookmark {
             self.id
         )
     }
+
+    /// Separate keychain identifier for Telegram Drive client-side encryption passphrase.
+    #[must_use]
+    pub fn encryption_keychain_key(&self) -> String {
+        format!("{}:enc", self.keychain_key())
+    }
 }
 
 /// Named sidebar folder for grouping bookmarks.
@@ -187,7 +215,7 @@ pub struct BookmarkGroup {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthMethod, Bookmark, ProtocolKind};
+    use super::{AuthMethod, Bookmark, ProtocolKind, TelegramTarget};
 
     #[test]
     fn deserializes_legacy_bookmark_without_m4_fields() {
@@ -252,13 +280,43 @@ type = "password"
             "",
             AuthMethod::Telegram {
                 api_id: 12345,
+                target: TelegramTarget::Channel,
                 chat_id: Some(-100999),
+                encrypt_files: true,
+                use_topics: false,
             },
         );
         assert!(bm.tls_enabled());
         assert_eq!(bm.keychain_key(), "telegram:tg1");
+        assert_eq!(bm.encryption_keychain_key(), "telegram:tg1:enc");
         let raw = toml::to_string(&bm).expect("serialize telegram bookmark");
         let parsed: Bookmark = toml::from_str(&raw).expect("deserialize telegram bookmark");
         assert_eq!(parsed, bm);
+    }
+
+    #[test]
+    fn legacy_telegram_bookmark_defaults_encrypt_files_false() {
+        let legacy = r#"
+id = "tg0"
+name = "Drive"
+protocol = "telegram"
+host = "telegram.org"
+port = 443
+username = ""
+
+[auth]
+type = "telegram"
+api_id = 12345
+"#;
+        let bm: Bookmark = toml::from_str(legacy).expect("legacy telegram bookmark parses");
+        assert!(matches!(
+            bm.auth,
+            AuthMethod::Telegram {
+                target: TelegramTarget::Channel,
+                encrypt_files: false,
+                use_topics: false,
+                ..
+            }
+        ));
     }
 }

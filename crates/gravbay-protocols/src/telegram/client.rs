@@ -1,32 +1,55 @@
-//! Telegram Drive `RemoteFs` implementation backed by a private MTProto channel.
+//! Telegram Drive `RemoteFs` implementation backed by SQLite snapshot (`.db.gz`),
+//! append-only oplog (`gravbay:op:v1`), caption recovery, and optional Forum Topics.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use grammers_client::message::InputMessage;
-use grammers_client::peer::Peer;
-use grammers_client::Client;
-use grammers_session::types::{PeerAuth, PeerId, PeerRef};
-use grammers_tl_types as tl;
+use grammers_session::types::PeerRef;
 use gravbay_core::{
-    AuthMethod, Bookmark, CoreError, CoreResult, FsCapabilities, MultipartResumeState, Permissions,
-    RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString,
+    AuthMethod, Bookmark, CoreError, CoreResult, FsCapabilities, MemberRole, MultipartResumeState,
+    Permissions, RemoteAccessSnapshot, RemoteAccessSummary, RemoteEntry, RemoteFs,
+    RemoteInviteLink, RemotePath, RemoteReader, RemoteWriter, SecretString,
 };
 use tokio::sync::Mutex;
 
 use super::auth::{map_inv_err, session_file_path, RunningClient};
-use super::index::{DriveIndex, MANIFEST_FILENAME};
-use super::transfer::{with_flood_wait, TelegramReader, TelegramWriter};
+use super::caption_recovery::rebuild_index_from_history;
+use super::index::{DriveFileMeta, DriveIndex, INBOX_DIR};
+use super::index_cache::index_db_path;
+use super::index_sql::save_topics;
+use super::members;
+use super::oplog::{compact_snapshot_to_telegram, OplogOp};
+use super::reader::TelegramReader;
+use super::sync::{emit_op_and_persist, load_and_sync_index, save_full_async, sync_incremental};
+use super::target::{map_write_err, resolve_target, AccessRole, TargetKind};
+use super::topics::{
+    create_topic_on_telegram, delete_topic_on_telegram, first_path_segment,
+    rename_topic_on_telegram, top_level_dir_name, TopicMap,
+};
+use super::transfer::TelegramWriter;
 
-const DEFAULT_CHANNEL_TITLE: &str = "Gravbay Drive";
+const LIST_SYNC_THROTTLE: Duration = Duration::from_secs(5);
 
-/// Connected Telegram Drive client using a private channel + pinned JSON manifest.
+/// Connected Telegram Drive client with oplog deltas, snapshots, recovery, and Forum Topics.
 pub struct TelegramClient {
     running: RunningClient,
     peer: PeerRef,
+    role: AccessRole,
+    target_kind: TargetKind,
+    display_id: Option<i64>,
+    self_user_id: Option<i64>,
+    target_key: String,
+    db_path: PathBuf,
     index: Arc<Mutex<DriveIndex>>,
     manifest_msg_id: Arc<Mutex<Option<i32>>>,
+    oplog_pending: Arc<AtomicUsize>,
+    topics: Arc<Mutex<TopicMap>>,
+    use_topics: bool,
+    last_sync_at: Arc<Mutex<Instant>>,
+    encryption_passphrase: Option<SecretString>,
     alive: Arc<AtomicBool>,
 }
 
@@ -39,8 +62,15 @@ impl Drop for TelegramClient {
 
 impl TelegramClient {
     /// Connect using an existing authorized session or return `CoreError::AuthRequired`.
-    pub async fn connect(bookmark: &Bookmark, _secret: Option<&SecretString>) -> CoreResult<Self> {
-        let AuthMethod::Telegram { api_id, chat_id } = bookmark.auth else {
+    pub async fn connect(bookmark: &Bookmark, secret: Option<&SecretString>) -> CoreResult<Self> {
+        let AuthMethod::Telegram {
+            api_id,
+            target,
+            chat_id,
+            encrypt_files,
+            use_topics,
+        } = bookmark.auth
+        else {
             return Err(CoreError::AuthFailed {
                 target: bookmark.name.clone(),
                 reason: "bookmark is missing Telegram api_id".to_string(),
@@ -52,6 +82,17 @@ impl TelegramClient {
                 reason: "Telegram API ID must be a positive integer".to_string(),
             });
         }
+        let encryption_passphrase = if encrypt_files {
+            let Some(pass) = secret.filter(|s| !s.expose_secret().is_empty()) else {
+                return Err(CoreError::AuthFailed {
+                    target: bookmark.name.clone(),
+                    reason: "encryption is enabled, but the passphrase is missing in the OS keychain; edit this bookmark to enter it".to_string(),
+                });
+            };
+            Some(pass.clone())
+        } else {
+            None
+        };
         let running = RunningClient::start(api_id, session_file_path(&bookmark.id))?;
         let authorized = running.client.is_authorized().await.map_err(|e| {
             running.stop();
@@ -65,15 +106,28 @@ impl TelegramClient {
             });
         }
 
-        let peer = match resolve_or_create_channel(&running.client, chat_id).await {
-            Ok(p) => p,
+        let resolved = match resolve_target(&running.client, target, chat_id).await {
+            Ok(r) => r,
             Err(err) => {
                 running.stop();
                 return Err(err);
             }
         };
-        let (index, manifest_msg_id) = match load_or_rebuild_index(&running.client, peer).await {
-            Ok(pair) => pair,
+        let topics_active =
+            use_topics && resolved.target_kind == TargetKind::Megagroup && resolved.is_forum;
+        let db_path = index_db_path(&bookmark.id);
+        let loaded = match load_and_sync_index(
+            &running.client,
+            resolved.peer,
+            resolved.role,
+            &resolved.target_key,
+            &db_path,
+            encryption_passphrase.as_ref(),
+            topics_active,
+        )
+        .await
+        {
+            Ok(l) => l,
             Err(err) => {
                 running.stop();
                 return Err(err);
@@ -83,145 +137,111 @@ impl TelegramClient {
 
         Ok(Self {
             running,
-            peer,
-            index: Arc::new(Mutex::new(index)),
-            manifest_msg_id: Arc::new(Mutex::new(manifest_msg_id)),
+            peer: resolved.peer,
+            role: resolved.role,
+            target_kind: resolved.target_kind,
+            display_id: resolved.display_id,
+            self_user_id: resolved.self_user_id,
+            target_key: resolved.target_key,
+            db_path,
+            index: Arc::new(Mutex::new(loaded.index)),
+            manifest_msg_id: Arc::new(Mutex::new(loaded.base_snapshot_msg_id)),
+            oplog_pending: Arc::new(AtomicUsize::new(loaded.oplog_since_snapshot)),
+            topics: Arc::new(Mutex::new(loaded.topics)),
+            use_topics: topics_active,
+            last_sync_at: Arc::new(Mutex::new(Instant::now())),
+            encryption_passphrase,
             alive: Arc::new(AtomicBool::new(true)),
         })
     }
 
-    async fn persist_manifest(&self) -> CoreResult<()> {
-        let json = {
-            let idx = self.index.lock().await;
-            idx.to_json()?
-        };
-        sync_manifest_message(
+    async fn emit_op(&self, op: OplogOp) -> CoreResult<()> {
+        let before = self.oplog_pending.load(Ordering::Acquire);
+        let (pending, _) = emit_op_and_persist(
             self.running.client.clone(),
             self.peer,
+            self.role,
             Arc::clone(&self.manifest_msg_id),
-            json,
+            &self.db_path,
+            &self.target_key,
+            &self.index,
+            op,
+            before,
+            self.encryption_passphrase.as_ref(),
         )
-        .await
+        .await?;
+        self.oplog_pending.store(pending, Ordering::Release);
+        Ok(())
     }
-}
 
-async fn resolve_or_create_channel(client: &Client, target_id: Option<i64>) -> CoreResult<PeerRef> {
-    let mut dialogs = client.iter_dialogs();
-    while let Some(dialog) = dialogs.next().await.map_err(map_inv_err)? {
-        if let Peer::Channel(ch) = dialog.peer() {
-            if let Some(id) = target_id {
-                if ch.id().bare_id() == Some(id.abs()) || ch.id().bot_api_dialog_id() == Some(id) {
-                    return Ok(dialog.peer_ref());
-                }
-            } else if ch.title().eq_ignore_ascii_case(DEFAULT_CHANNEL_TITLE) {
-                return Ok(dialog.peer_ref());
-            }
+    async fn ensure_topic_for_title(&self, title: &str) -> Option<i32> {
+        if !self.use_topics {
+            return None;
         }
-    }
-    if target_id.is_some() {
-        return Err(CoreError::NotFound {
-            path: format!("Telegram channel {:?}", target_id),
-        });
-    }
-    let req = tl::functions::channels::CreateChannel {
-        broadcast: true,
-        megagroup: false,
-        for_import: false,
-        forum: false,
-        title: DEFAULT_CHANNEL_TITLE.to_string(),
-        about: "Gravbay cloud storage drive (managed automatically)".to_string(),
-        geo_point: None,
-        address: None,
-        ttl_period: None,
-    };
-    let updates = with_flood_wait(|| client.invoke(&req)).await?;
-    extract_created_channel_ref(updates)
-}
-
-fn extract_created_channel_ref(updates: tl::enums::Updates) -> CoreResult<PeerRef> {
-    let chats = match updates {
-        tl::enums::Updates::Updates(u) => u.chats,
-        tl::enums::Updates::Combined(u) => u.chats,
-        _ => Vec::new(),
-    };
-    for chat in chats {
-        if let tl::enums::Chat::Channel(ch) = chat {
-            if let (Some(id), Some(access_hash)) = (PeerId::channel(ch.id), ch.access_hash) {
-                return Ok(PeerRef {
-                    id,
-                    auth: PeerAuth::from_hash(access_hash),
-                });
-            }
+        if let Some(id) = self.topics.lock().await.id_for_title(title) {
+            return Some(id);
         }
-    }
-    Err(CoreError::Connection {
-        message: "Telegram created channel but returned no access hash".to_string(),
-    })
-}
-
-async fn load_or_rebuild_index(
-    client: &Client,
-    peer: PeerRef,
-) -> CoreResult<(DriveIndex, Option<i32>)> {
-    if let Ok(Some(pinned)) = with_flood_wait(|| client.get_pinned_message(peer)).await {
-        if let Some(media) = pinned.media() {
-            let mut bytes = Vec::new();
-            let mut iter = client.iter_download(&media);
-            while let Ok(Some(chunk)) = iter.next().await {
-                bytes.extend_from_slice(&chunk);
-            }
-            if let Ok(idx) = DriveIndex::from_json(&bytes) {
-                return Ok((idx, Some(pinned.id())));
-            }
+        if !self.role.can_manage_manifest() {
+            return None;
         }
-    }
-    let mut captions = Vec::new();
-    let mut msgs = client.iter_messages(peer);
-    while let Some(msg) = msgs.next().await.map_err(map_inv_err)? {
-        let text = msg.text();
-        if super::caption::parse_caption(text).is_some() {
-            captions.push((msg.id(), text.to_string()));
-        }
-    }
-    Ok((DriveIndex::rebuild_from_captions(&captions), None))
-}
-
-async fn sync_manifest_message(
-    client: Client,
-    peer: PeerRef,
-    msg_id_slot: Arc<Mutex<Option<i32>>>,
-    json: Vec<u8>,
-) -> CoreResult<()> {
-    let mut cursor = std::io::Cursor::new(json.clone());
-    let uploaded = client
-        .upload_stream(&mut cursor, json.len(), MANIFEST_FILENAME.to_string())
-        .await
-        .map_err(|e| CoreError::Connection {
-            message: format!("failed to upload Telegram Drive manifest: {e}"),
-        })?;
-    let existing = *msg_id_slot.lock().await;
-    if let Some(id) = existing {
-        let edit = with_flood_wait(|| {
-            let input = InputMessage::new()
-                .text("Gravbay Drive index (do not delete)")
-                .document(uploaded.clone());
-            client.edit_message(peer, id, input)
+        let created_id = create_topic_on_telegram(&self.running.client, self.peer, title)
+            .await
+            .ok()
+            .flatten()?;
+        let pairs = {
+            let mut t = self.topics.lock().await;
+            t.insert(created_id, title.to_string());
+            t.to_pairs()
+        };
+        let db_c = self.db_path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = save_topics(&db_c, &pairs);
         })
         .await;
-        if edit.is_ok() {
-            return Ok(());
+        Some(created_id)
+    }
+
+    async fn maybe_sync_incremental(&self) {
+        {
+            let mut last = self.last_sync_at.lock().await;
+            if last.elapsed() < LIST_SYNC_THROTTLE {
+                return;
+            }
+            *last = Instant::now();
+        }
+        let cursor = self.index.lock().await.last_synced_msg_id;
+        let mut idx = self.index.lock().await.clone();
+        let topics = self.topics.lock().await.clone();
+        let Ok(report) = sync_incremental(
+            &self.running.client,
+            self.peer,
+            &mut idx,
+            cursor,
+            self.encryption_passphrase.as_ref(),
+            &topics,
+        )
+        .await
+        else {
+            return;
+        };
+        if report.is_dirty() || report.new_cursor > cursor {
+            *self.index.lock().await = idx.clone();
+            let pending = self
+                .oplog_pending
+                .fetch_add(report.applied_ops, Ordering::AcqRel)
+                .saturating_add(report.applied_ops);
+            let mid = *self.manifest_msg_id.lock().await;
+            save_full_async(
+                &self.db_path,
+                &self.target_key,
+                self.role.label(),
+                mid,
+                pending,
+                &idx,
+            )
+            .await;
         }
     }
-    let sent = with_flood_wait(|| {
-        let input = InputMessage::new()
-            .text("Gravbay Drive index (do not delete)")
-            .document(uploaded.clone());
-        client.send_message(peer, input)
-    })
-    .await?;
-    let _ = sent.pin().await;
-    *msg_id_slot.lock().await = Some(sent.id());
-    Ok(())
 }
 
 #[async_trait]
@@ -236,7 +256,8 @@ impl RemoteFs for TelegramClient {
             supports_object_acl: false,
             supports_resume_download: true,
             supports_resume_upload: false,
-            supports_rename: true,
+            supports_rename: self.role.can_manage_manifest(),
+            supports_write: self.role.can_write(),
         }
     }
 
@@ -249,6 +270,9 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn list(&self, path: &RemotePath) -> CoreResult<Vec<RemoteEntry>> {
+        if path.is_root() || path.as_str() == INBOX_DIR || (self.use_topics && top_level_dir_name(path.as_str()).is_some()) {
+            self.maybe_sync_incremental().await;
+        }
         self.index.lock().await.list(path)
     }
 
@@ -257,80 +281,89 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn mkdir(&self, path: &RemotePath) -> CoreResult<()> {
+        if !self.role.can_manage_manifest() {
+            return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
+        }
         self.index.lock().await.mkdir(path);
-        self.persist_manifest().await
+        if let Some(title) = top_level_dir_name(path.as_str()) {
+            let _ = self.ensure_topic_for_title(title).await;
+        }
+        self.emit_op(OplogOp::Mkdir { path: path.as_str().to_string() }).await
     }
 
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> CoreResult<()> {
+        if !self.role.can_manage_manifest() {
+            return Err(CoreError::PermissionDenied { path: from.as_str().to_string() });
+        }
         self.index.lock().await.rename(from, to)?;
-        self.persist_manifest().await
+        if self.use_topics {
+            if let (Some(old_t), Some(new_t)) = (top_level_dir_name(from.as_str()), top_level_dir_name(to.as_str())) {
+                let topic_id = self.topics.lock().await.rename_title(old_t, new_t);
+                if let Some(tid) = topic_id {
+                    let _ = rename_topic_on_telegram(&self.running.client, self.peer, tid, new_t).await;
+                    let pairs = self.topics.lock().await.to_pairs();
+                    let db_c = self.db_path.clone();
+                    let _ = tokio::task::spawn_blocking(move || { let _ = save_topics(&db_c, &pairs); }).await;
+                }
+            }
+        }
+        self.emit_op(OplogOp::Rename { from: from.as_str().to_string(), to: to.as_str().to_string() }).await
     }
 
     async fn remove(&self, path: &RemotePath, recursive: bool) -> CoreResult<()> {
-        let ids = self.index.lock().await.remove(path, recursive)?;
-        if !ids.is_empty() {
-            let _ = self.running.client.delete_messages(self.peer, &ids).await;
+        if !self.role.can_write() {
+            return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
         }
-        self.persist_manifest().await
+        let ids = {
+            let mut idx = self.index.lock().await;
+            if let Some(meta) = idx.files.get(path.as_str()) {
+                if !self.role.can_delete_part(meta.sender_id, meta.unmanaged) {
+                    return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
+                }
+            } else if !self.role.can_manage_manifest() {
+                return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
+            }
+            idx.remove(path, recursive)?
+        };
+        if recursive && self.use_topics && self.role.can_manage_manifest() {
+            if let Some(title) = top_level_dir_name(path.as_str()) {
+                if let Some(tid) = self.topics.lock().await.remove_by_title(title) {
+                    let _ = delete_topic_on_telegram(&self.running.client, self.peer, tid).await;
+                    let pairs = self.topics.lock().await.to_pairs();
+                    let db_c = self.db_path.clone();
+                    let _ = tokio::task::spawn_blocking(move || { let _ = save_topics(&db_c, &pairs); }).await;
+                }
+            }
+        }
+        if !ids.is_empty() {
+            self.running.client.delete_messages(self.peer, &ids).await.map_err(|e| map_write_err(path.as_str(), e))?;
+        }
+        self.emit_op(OplogOp::Remove { path: path.as_str().to_string(), recursive }).await
     }
 
     async fn chmod(&self, _path: &RemotePath, _permissions: Permissions) -> CoreResult<()> {
-        Err(CoreError::Unsupported {
-            operation: "chmod",
-            protocol: "Telegram",
-        })
+        Err(CoreError::Unsupported { operation: "chmod", protocol: "Telegram" })
     }
 
     async fn read_chunk(&self, path: &RemotePath, offset: u64, len: usize) -> CoreResult<Vec<u8>> {
-        let parts = self
-            .index
-            .lock()
-            .await
-            .files
-            .get(path.as_str())
-            .map(|f| f.parts.clone())
-            .ok_or_else(|| CoreError::NotFound {
-                path: path.as_str().to_string(),
-            })?;
-        let mut reader =
-            TelegramReader::open(self.running.client.clone(), self.peer, parts, offset);
+        let parts = self.index.lock().await.files.get(path.as_str()).map(|f| f.parts.clone())
+            .ok_or_else(|| CoreError::NotFound { path: path.as_str().to_string() })?;
+        let mut reader = TelegramReader::open(self.running.client.clone(), self.peer, parts, offset, self.encryption_passphrase.clone());
         reader.read_next(len).await
     }
 
     async fn write_chunk(&self, _path: &RemotePath, _offset: u64, _data: &[u8]) -> CoreResult<()> {
-        Err(CoreError::Unsupported {
-            operation: "random-offset write",
-            protocol: "Telegram",
-        })
+        Err(CoreError::Unsupported { operation: "random-offset write", protocol: "Telegram" })
     }
 
-    async fn open_read(
-        &self,
-        path: &RemotePath,
-        offset: u64,
-    ) -> CoreResult<Option<Box<dyn RemoteReader>>> {
-        let parts = self
-            .index
-            .lock()
-            .await
-            .files
-            .get(path.as_str())
-            .map(|f| f.parts.clone())
-            .ok_or_else(|| CoreError::NotFound {
-                path: path.as_str().to_string(),
-            })?;
-        let reader = TelegramReader::open(self.running.client.clone(), self.peer, parts, offset);
-        Ok(Some(Box::new(reader)))
+    async fn open_read(&self, path: &RemotePath, offset: u64) -> CoreResult<Option<Box<dyn RemoteReader>>> {
+        let parts = self.index.lock().await.files.get(path.as_str()).map(|f| f.parts.clone())
+            .ok_or_else(|| CoreError::NotFound { path: path.as_str().to_string() })?;
+        Ok(Some(Box::new(TelegramReader::open(self.running.client.clone(), self.peer, parts, offset, self.encryption_passphrase.clone()))))
     }
 
-    async fn open_write(
-        &self,
-        path: &RemotePath,
-        offset: u64,
-        truncate: bool,
-    ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
-        self.open_write_sized(path, offset, truncate, None, None)
-            .await
+    async fn open_write(&self, path: &RemotePath, offset: u64, truncate: bool) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
+        self.open_write_sized(path, offset, truncate, None, None).await
     }
 
     async fn open_write_sized(
@@ -341,43 +374,112 @@ impl RemoteFs for TelegramClient {
         _resume: Option<&MultipartResumeState>,
         total_size: Option<u64>,
     ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
-        if offset > 0 {
-            return Err(CoreError::Unsupported {
-                operation: "upload resume",
-                protocol: "Telegram",
-            });
+        if !self.role.can_write() {
+            return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
         }
-        let client = self.running.client.clone();
-        let peer = self.peer;
-        let idx = Arc::clone(&self.index);
-        let msg_id_slot = Arc::clone(&self.manifest_msg_id);
-        let on_finish = Arc::new(move |_meta, old_ids: Vec<i32>| {
-            let c = client.clone();
-            let idx_c = Arc::clone(&idx);
-            let slot_c = Arc::clone(&msg_id_slot);
+        if offset > 0 {
+            return Err(CoreError::Unsupported { operation: "upload resume", protocol: "Telegram" });
+        }
+        let topic_id = if let Some(seg) = first_path_segment(path.as_str()) {
+            self.ensure_topic_for_title(seg).await
+        } else {
+            None
+        };
+        let (c, peer, role, idx, slot, db_path, target_key, pending_arc, pass_c, remote_p) = (
+            self.running.client.clone(), self.peer, self.role, Arc::clone(&self.index),
+            Arc::clone(&self.manifest_msg_id), self.db_path.clone(), self.target_key.clone(),
+            Arc::clone(&self.oplog_pending), self.encryption_passphrase.clone(), path.as_str().to_string(),
+        );
+        let on_finish = Arc::new(move |meta: DriveFileMeta, old_ids: Vec<i32>| {
+            let (c, idx, slot, db, key, p_arc, pass, rp) = (
+                c.clone(), Arc::clone(&idx), Arc::clone(&slot), db_path.clone(),
+                target_key.clone(), Arc::clone(&pending_arc), pass_c.clone(), remote_p.clone(),
+            );
             Box::pin(async move {
-                if !old_ids.is_empty() {
+                if role.can_manage_manifest() && !old_ids.is_empty() {
                     let _ = c.delete_messages(peer, &old_ids).await;
                 }
-                let json = idx_c.lock().await.to_json()?;
-                sync_manifest_message(c, peer, slot_c, json).await
-            })
-                as std::pin::Pin<Box<dyn std::future::Future<Output = CoreResult<()>> + Send>>
+                let op = OplogOp::Put {
+                    path: rp, size: meta.size, modified_unix: meta.modified_unix,
+                    parts: meta.parts, sender_id: meta.sender_id, topic_id,
+                };
+                let before = p_arc.load(Ordering::Acquire);
+                let (next_pending, _) = emit_op_and_persist(
+                    c, peer, role, slot, &db, &key, &idx, op, before, pass.as_ref(),
+                ).await?;
+                p_arc.store(next_pending, Ordering::Release);
+                Ok(())
+            }) as std::pin::Pin<Box<dyn std::future::Future<Output = CoreResult<()>> + Send>>
         });
-        let writer = TelegramWriter::new(
-            self.running.client.clone(),
-            self.peer,
-            path.as_str().to_string(),
-            path.file_name().to_string(),
-            total_size,
-            Arc::clone(&self.index),
-            on_finish,
-        );
-        Ok(Some(Box::new(writer)))
+        Ok(Some(Box::new(TelegramWriter::new(
+            self.running.client.clone(), self.peer, path.as_str().to_string(),
+            path.file_name().to_string(), total_size, Arc::clone(&self.index), on_finish,
+            self.encryption_passphrase.clone(), self.self_user_id.or_else(|| self.role.self_user_id()), topic_id,
+        ))))
+    }
+
+    fn access_summary(&self) -> Option<RemoteAccessSummary> {
+        let mut s = members::build_access_summary(self.target_kind, self.role, self.display_id);
+        s.oplog_pending = Some(self.oplog_pending.load(Ordering::Acquire));
+        Some(s)
+    }
+
+    async fn load_access_snapshot(&self) -> CoreResult<RemoteAccessSnapshot> {
+        members::load_access_snapshot(&self.running.client, self.peer, self.target_kind, self.role, self.self_user_id, self.display_id).await
+    }
+
+    async fn create_invite_link(&self, title: Option<String>) -> CoreResult<RemoteInviteLink> {
+        members::create_invite_link(&self.running.client, self.peer, title).await
+    }
+
+    async fn revoke_invite_link(&self, link: &str) -> CoreResult<()> {
+        members::revoke_invite_link(&self.running.client, self.peer, link).await
+    }
+
+    async fn invite_member(&self, username: &str) -> CoreResult<()> {
+        members::invite_member_by_username(&self.running.client, self.peer, username).await
+    }
+
+    async fn set_member_role(&self, user_id: i64, access_hash: Option<i64>, role: MemberRole) -> CoreResult<()> {
+        members::set_member_role(&self.running.client, self.peer, self.target_kind, user_id, access_hash, role).await
+    }
+
+    async fn set_default_upload(&self, allow_upload: bool) -> CoreResult<()> {
+        members::set_default_upload(&self.running.client, self.peer, allow_upload).await
+    }
+
+    async fn compact_index(&self) -> CoreResult<()> {
+        if !self.role.can_manage_manifest() {
+            return Err(CoreError::PermissionDenied { path: "/".to_string() });
+        }
+        let last_id = self.index.lock().await.last_synced_msg_id;
+        compact_snapshot_to_telegram(
+            self.running.client.clone(), self.peer, Arc::clone(&self.manifest_msg_id),
+            &self.db_path, &self.target_key, self.role.label(), last_id, self.encryption_passphrase.as_ref(),
+        ).await?;
+        self.oplog_pending.store(0, Ordering::Release);
+        Ok(())
+    }
+
+    async fn rebuild_index_from_captions(&self) -> CoreResult<()> {
+        let topics = self.topics.lock().await.clone();
+        let recovered = rebuild_index_from_history(&self.running.client, self.peer, self.encryption_passphrase.as_ref(), &topics).await?;
+        *self.index.lock().await = recovered.clone();
+        let mid = *self.manifest_msg_id.lock().await;
+        save_full_async(&self.db_path, &self.target_key, self.role.label(), mid, 0, &recovered).await;
+        self.oplog_pending.store(0, Ordering::Release);
+        if self.role.can_manage_manifest() {
+            self.compact_index().await?;
+        }
+        Ok(())
     }
 
     async fn close(&self) -> CoreResult<()> {
         self.alive.store(false, Ordering::Release);
+        let idx = self.index.lock().await.clone();
+        let mid = *self.manifest_msg_id.lock().await;
+        let pending = self.oplog_pending.load(Ordering::Acquire);
+        save_full_async(&self.db_path, &self.target_key, self.role.label(), mid, pending, &idx).await;
         let _ = self.running.session.persist();
         self.running.stop();
         Ok(())

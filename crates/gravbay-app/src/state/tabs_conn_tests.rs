@@ -41,6 +41,7 @@ impl RemoteFs for StubFs {
             supports_resume_download: false,
             supports_resume_upload: false,
             supports_rename: false,
+            supports_write: true,
         }
     }
 

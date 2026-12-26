@@ -25,13 +25,35 @@ pub fn bookmark_subtitle(bm: &Bookmark) -> String {
             }
         }
         ProtocolKind::Telegram => {
-            let target = match bm.auth {
+            let (target, encrypted) = match bm.auth {
                 gravbay_core::AuthMethod::Telegram {
-                    chat_id: Some(id), ..
-                } => format!("channel {id}"),
-                _ => "Gravbay Drive".to_string(),
+                    target,
+                    chat_id,
+                    encrypt_files,
+                    ..
+                } => (
+                    if target == gravbay_core::TelegramTarget::SavedMessages {
+                        "Saved Messages".to_string()
+                    } else if let Some(id) = chat_id {
+                        if target == gravbay_core::TelegramTarget::Supergroup {
+                            format!("supergroup {id}")
+                        } else {
+                            format!("channel {id}")
+                        }
+                    } else if target == gravbay_core::TelegramTarget::Supergroup {
+                        "Gravbay Drive · Group".to_string()
+                    } else {
+                        "Gravbay Drive".to_string()
+                    },
+                    encrypt_files,
+                ),
+                _ => ("Gravbay Drive".to_string(), false),
             };
-            format!("{proto} · {target}")
+            if encrypted {
+                format!("{proto} · {target} · Encrypted")
+            } else {
+                format!("{proto} · {target}")
+            }
         }
         _ => {
             let user = bm.username.trim();
@@ -64,6 +86,7 @@ pub(crate) fn build_bookmark_menu(
     menu: PopupMenu,
     id: String,
     conn_state: BookmarkConnState,
+    show_access: bool,
     cb: Rc<SidebarCallbacks>,
 ) -> PopupMenu {
     let mut menu = styled_menu(menu);
@@ -80,6 +103,19 @@ pub(crate) fn build_bookmark_menu(
                     false,
                     false,
                     move |_, w, cx| (c_open.on_connect)(id_open.clone(), w, cx),
+                ));
+            }
+            if show_access {
+                let id_acc = id.clone();
+                let c_acc = cb.clone();
+                menu = menu.item(m3_menu_item(
+                    p,
+                    IconName::ShieldUser,
+                    "Manage access…",
+                    None,
+                    false,
+                    false,
+                    move |_, w, cx| (c_acc.on_manage_access)(id_acc.clone(), w, cx),
                 ));
             }
             let id_disc = id.clone();

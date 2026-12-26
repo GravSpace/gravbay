@@ -59,7 +59,13 @@ impl GravbayApp {
             if this.modal_blocks_action(cx) {
                 return;
             }
-            if this.tabs.active().fs.is_some() {
+            if this
+                .tabs
+                .active()
+                .fs
+                .as_ref()
+                .is_some_and(|fs| fs.capabilities().supports_rename)
+            {
                 this.open_prompt(
                     ActiveModal::TextPrompt {
                         kind: TextPromptKind::NewFolder,
@@ -174,6 +180,15 @@ impl GravbayApp {
             if this.modal_blocks_action(cx) {
                 return;
             }
+            if !this
+                .tabs
+                .active()
+                .fs
+                .as_ref()
+                .is_some_and(|fs| fs.capabilities().supports_rename)
+            {
+                return;
+            }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
                 this.open_prompt(
                     ActiveModal::TextPrompt {
@@ -188,6 +203,15 @@ impl GravbayApp {
         }))
         .on_action(cx.listener(|this, _: &DeleteSelected, _, cx| {
             if this.modal_blocks_action(cx) {
+                return;
+            }
+            if !this
+                .tabs
+                .active()
+                .fs
+                .as_ref()
+                .is_some_and(|fs| fs.capabilities().supports_write)
+            {
                 return;
             }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {

@@ -46,6 +46,100 @@ pub struct FsCapabilities {
     pub supports_resume_upload: bool,
     /// Supports atomic rename/move.
     pub supports_rename: bool,
+    /// Supports creating, uploading, or deleting entries in this session.
+    pub supports_write: bool,
+}
+
+/// High-level access/role summary exposed to the UI (e.g. Telegram Drive).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteAccessSummary {
+    /// Short pill label (e.g. `"Admin"`, `"Contributor"`, `"Read-only"`).
+    pub role_label: String,
+    /// Human-readable target type (e.g. `"Broadcast Channel"`, `"Supergroup"`).
+    pub target_kind: String,
+    /// Copyable target identifier (e.g. Telegram channel/group ID).
+    pub target_id: Option<String>,
+    /// True when the current account can invite/manage members or invite links.
+    pub can_manage_members: bool,
+    /// True for single-user targets like Telegram Saved Messages.
+    pub is_saved_messages: bool,
+    /// Optional reminder about the pinned index manifest.
+    pub manifest_note: Option<String>,
+    /// Number of uncompacted oplog mutations since the last pinned snapshot.
+    pub oplog_pending: Option<usize>,
+}
+
+/// Effective member permission tier shown in the access manager dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberRole {
+    /// Channel/group creator.
+    Owner,
+    /// Full administrator (manages manifest and members).
+    Admin,
+    /// Permitted to upload new files (cannot rename/mkdir/edit manifest).
+    Contributor,
+    /// Download and preview only.
+    ReadOnly,
+}
+
+impl MemberRole {
+    /// Short label displayed next to a member row.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Owner => "Owner",
+            Self::Admin => "Admin",
+            Self::Contributor => "Contributor",
+            Self::ReadOnly => "Read-only",
+        }
+    }
+}
+
+/// One member row returned by a backend supporting member management.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteMember {
+    /// Backend user identifier.
+    pub user_id: i64,
+    /// Optional MTProto access hash needed to edit member rights.
+    pub access_hash: Option<i64>,
+    /// Display name (first/last name or fallback ID).
+    pub display_name: String,
+    /// Optional `@username` without leading `@`.
+    pub username: Option<String>,
+    /// Current effective role.
+    pub role: MemberRole,
+    /// True when this row represents the logged-in account.
+    pub is_self: bool,
+}
+
+/// Active private invite link for joining a shared storage target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteInviteLink {
+    /// Invite URL (e.g. `https://t.me/+...`).
+    pub link: String,
+    /// Optional human-readable label.
+    pub title: Option<String>,
+    /// Number of joins using this link.
+    pub usage: i32,
+    /// Optional maximum join count.
+    pub usage_limit: Option<i32>,
+    /// True if revoked.
+    pub revoked: bool,
+}
+
+/// Loaded snapshot displayed inside the Manage Access dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteAccessSnapshot {
+    /// Current session access summary.
+    pub summary: RemoteAccessSummary,
+    /// Visible members/participants.
+    pub members: Vec<RemoteMember>,
+    /// Active exported invite links (empty when not permitted).
+    pub invites: Vec<RemoteInviteLink>,
+    /// True when default group permissions currently forbid sending files/media.
+    pub default_read_only: bool,
+    /// True when default group upload permission can be toggled by this account.
+    pub can_toggle_default_upload: bool,
 }
 
 /// Streaming reader handle for sequential downloads without reopening per chunk.
@@ -254,6 +348,80 @@ pub trait RemoteFs: Send + Sync {
     /// Abort a previously suspended multipart upload to avoid orphaned storage parts.
     async fn abort_multipart_upload(&self, _path: &RemotePath, _upload_id: &str) -> CoreResult<()> {
         Ok(())
+    }
+
+    /// Return optional access/role summary for UI pills and Manage Access entry points.
+    fn access_summary(&self) -> Option<RemoteAccessSummary> {
+        None
+    }
+
+    /// Load members, active invite links, and default upload policy (Telegram Drive).
+    async fn load_access_snapshot(&self) -> CoreResult<RemoteAccessSnapshot> {
+        Err(CoreError::Unsupported {
+            operation: "member access",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Create a new private invite link for this shared storage target.
+    async fn create_invite_link(&self, _title: Option<String>) -> CoreResult<RemoteInviteLink> {
+        Err(CoreError::Unsupported {
+            operation: "create invite link",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Revoke an existing private invite link.
+    async fn revoke_invite_link(&self, _link: &str) -> CoreResult<()> {
+        Err(CoreError::Unsupported {
+            operation: "revoke invite link",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Invite a user to this storage target by `@username`.
+    async fn invite_member(&self, _username: &str) -> CoreResult<()> {
+        Err(CoreError::Unsupported {
+            operation: "invite member",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Update a member's effective role (`Contributor` or `ReadOnly`).
+    async fn set_member_role(
+        &self,
+        _user_id: i64,
+        _access_hash: Option<i64>,
+        _role: MemberRole,
+    ) -> CoreResult<()> {
+        Err(CoreError::Unsupported {
+            operation: "set member role",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Toggle whether regular members may upload files by default (megagroup only).
+    async fn set_default_upload(&self, _allow_upload: bool) -> CoreResult<()> {
+        Err(CoreError::Unsupported {
+            operation: "default upload policy",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Force compaction of pending oplog mutations into a fresh pinned snapshot.
+    async fn compact_index(&self) -> CoreResult<()> {
+        Err(CoreError::Unsupported {
+            operation: "compact index",
+            protocol: self.protocol_name(),
+        })
+    }
+
+    /// Rebuild the remote folder index by scanning message captions and history.
+    async fn rebuild_index_from_captions(&self) -> CoreResult<()> {
+        Err(CoreError::Unsupported {
+            operation: "rebuild index",
+            protocol: self.protocol_name(),
+        })
     }
 
     /// Close the remote session gracefully.

@@ -3,13 +3,26 @@
 use std::sync::Arc;
 
 use gravbay_core::{
-    Bookmark, CoreError, CoreResult, CredentialStore, HostKeyStore, Permissions, RemoteEntry,
-    RemoteFs, RemotePath,
+    Bookmark, CoreError, CoreResult, CredentialStore, HostKeyStore, Permissions, ProtocolKind,
+    RemoteEntry, RemoteFs, RemotePath, SecretString,
 };
 use gravbay_protocols::connect;
 use tokio::sync::Mutex;
 
 use crate::keyring_store::KeyringStore;
+
+/// Fetch the protocol secret used by `gravbay_protocols::connect`.
+///
+/// For Telegram Drive, `api_hash` is only needed during interactive OTP login;
+/// `TelegramClient::connect` consumes the optional payload encryption passphrase.
+pub(crate) fn lookup_connect_secret(bookmark: &Bookmark) -> CoreResult<Option<SecretString>> {
+    let key = if bookmark.protocol == ProtocolKind::Telegram {
+        bookmark.encryption_keychain_key()
+    } else {
+        bookmark.keychain_key()
+    };
+    KeyringStore.get_secret(&key)
+}
 
 /// Connected remote session plus its home directory and initial listing.
 pub struct ConnectedSession {
@@ -24,7 +37,7 @@ pub async fn connect_and_list(
     bookmark: Bookmark,
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> CoreResult<ConnectedSession> {
-    let secret = KeyringStore.get_secret(&bookmark.keychain_key())?;
+    let secret = lookup_connect_secret(&bookmark)?;
     let fs = connect(&bookmark, secret.as_ref(), host_keys).await?;
     let home = match &bookmark.initial_path {
         Some(raw) if !raw.trim().is_empty() => RemotePath::parse(raw)?,

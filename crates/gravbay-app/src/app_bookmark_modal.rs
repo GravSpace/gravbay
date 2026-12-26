@@ -34,6 +34,16 @@ impl GravbayApp {
             base_path: create_input(w, cx, "/dav", &draft.base_path),
             api_id: create_input(w, cx, "1234567", &draft.api_id),
             chat_id: create_input(w, cx, "Auto (Gravbay Drive)", &draft.chat_id),
+            enc_passphrase: create_input(
+                w,
+                cx,
+                if draft.id.is_some() && draft.encrypt_files {
+                    "Leave blank to keep saved passphrase"
+                } else {
+                    "Enter encryption passphrase"
+                },
+                "",
+            ),
         });
         self.modal = Some(ActiveModal::BookmarkForm(draft));
         cx.notify();
@@ -59,6 +69,7 @@ impl GravbayApp {
             draft.base_path = inputs.base_path.read(cx).value().to_string();
             draft.api_id = inputs.api_id.read(cx).value().to_string();
             draft.chat_id = inputs.chat_id.read(cx).value().to_string();
+            draft.enc_passphrase = inputs.enc_passphrase.read(cx).value().to_string();
         }
         draft
     }
@@ -76,6 +87,25 @@ impl GravbayApp {
                 return;
             }
         };
+        if draft.protocol == ProtocolKind::Telegram && draft.encrypt_files {
+            let enc_key = bookmark.encryption_keychain_key();
+            if !draft.enc_passphrase.is_empty() {
+                if let Err(err) =
+                    KeyringStore.set_secret(&enc_key, &SecretString::new(draft.enc_passphrase))
+                {
+                    self.show_toast(Toast::error(err.to_string()));
+                    cx.notify();
+                    return;
+                }
+            } else if !matches!(KeyringStore.get_secret(&enc_key), Ok(Some(s)) if !s.expose_secret().is_empty())
+            {
+                self.show_toast(Toast::error(
+                    "Encryption passphrase is required when encryption is enabled.",
+                ));
+                cx.notify();
+                return;
+            }
+        }
         if !draft.password.is_empty() {
             if let Err(err) = KeyringStore
                 .set_secret(&bookmark.keychain_key(), &SecretString::new(draft.password))
@@ -111,7 +141,11 @@ impl GravbayApp {
                 }
                 let secret =
                     (!draft.password.is_empty()).then(|| SecretString::new(draft.password));
-                spawn_test_connection(self, bm, secret, cx);
+                let enc_pass = (bm.protocol == ProtocolKind::Telegram
+                    && draft.encrypt_files
+                    && !draft.enc_passphrase.is_empty())
+                .then(|| SecretString::new(draft.enc_passphrase));
+                spawn_test_connection(self, bm, secret, enc_pass, cx);
             }
             Err(msg) => {
                 if let Some(ActiveModal::BookmarkForm(d)) = self.modal.as_mut() {
@@ -178,6 +212,57 @@ impl GravbayApp {
                             d.force_path_style = !d.force_path_style;
                             cx.notify();
                         }
+                    }),
+                    on_tg_target: on_view_arg(cx, |this, target: gravbay_core::TelegramTarget, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.tg_target = target;
+                            d.test_state = TestConnState::Idle;
+                            cx.notify();
+                        }
+                    }),
+                    on_toggle_encrypt: on_view(cx, |this, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.encrypt_files = !d.encrypt_files;
+                            d.test_state = TestConnState::Idle;
+                            cx.notify();
+                        }
+                    }),
+                    on_toggle_topics: on_view(cx, |this, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.use_topics = !d.use_topics;
+                            d.test_state = TestConnState::Idle;
+                            cx.notify();
+                        }
+                    }),
+                    on_import_bundle: on_view(cx, |this, w, cx| {
+                        let raw = cx
+                            .read_from_clipboard()
+                            .and_then(|item| item.text())
+                            .unwrap_or_default();
+                        match gravbay_core::TelegramShareBundle::decode(&raw) {
+                            Ok(bundle) => {
+                                if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                                    d.tg_target = bundle.target;
+                                    d.chat_id = bundle.chat_id.clone().unwrap_or_default();
+                                    d.encrypt_files = true;
+                                    d.use_topics = bundle.use_topics;
+                                    d.test_state = TestConnState::Idle;
+                                }
+                                if let Some(inputs) = &this.bm_inputs {
+                                    let cid = bundle.chat_id.unwrap_or_default();
+                                    let key = bundle.key.expose_secret().to_string();
+                                    inputs.chat_id.update(cx, |s, cx| s.set_value(cid, w, cx));
+                                    inputs
+                                        .enc_passphrase
+                                        .update(cx, |s, cx| s.set_value(key, w, cx));
+                                }
+                                this.show_toast(Toast::success(
+                                    "Unlock bundle applied — add API credentials and save",
+                                ));
+                            }
+                            Err(err) => this.show_toast(Toast::error(err.to_string())),
+                        }
+                        cx.notify();
                     }),
                     on_test: on_view(cx, |this, _, cx| this.test_bookmark_modal(cx)),
                     on_save: on_view(cx, |this, _, cx| this.save_bookmark_modal(cx)),

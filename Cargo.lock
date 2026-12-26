@@ -3922,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "gravbay-app"
-version = "0.1.2-beta.1"
+version = "0.1.2-beta.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3946,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "gravbay-core"
-version = "0.1.2-beta.1"
+version = "0.1.2-beta.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3961,7 +3961,7 @@ dependencies = [
 
 [[package]]
 name = "gravbay-protocols"
-version = "0.1.2-beta.1"
+version = "0.1.2-beta.2"
 dependencies = [
  "async-trait",
  "aws-credential-types",
@@ -3991,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "gravbay-transfer"
-version = "0.1.2-beta.1"
+version = "0.1.2-beta.2"
 dependencies = [
  "async-trait",
  "directories",

@@ -27,8 +27,9 @@
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Gravbay">
-        <Component Id="MainExecutable" Guid="*">
+        <Component Id="MainExecutable" Guid="ADEC6F01-6063-4311-B62B-B22095698680">
           <File Id="GravbayExe" Source="$(var.ExePath)" />
+          <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
           <RegistryValue
             Root="HKCU"
             Key="Software\Gravbay"
@@ -37,7 +38,7 @@
             Value="[INSTALLFOLDER]"
             KeyPath="yes" />
         </Component>
-        <Component Id="LicenseFiles" Guid="*">
+        <Component Id="LicenseFiles" Guid="6E43D324-80E0-4C66-AB4D-B0F4EB2BBA04">
           <File Id="LicenseTxt" Source="$(var.LicensePath)" />
           <File Id="NoticeTxt" Source="$(var.NoticePath)" />
           <RegistryValue

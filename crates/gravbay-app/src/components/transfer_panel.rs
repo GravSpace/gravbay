@@ -24,7 +24,9 @@ pub struct TransferPanelCallbacks {
     pub on_resume: ArgCallback<TransferId>,
     pub on_retry: ArgCallback<TransferId>,
     pub on_cancel: ArgCallback<TransferId>,
+    pub on_remove: ArgCallback<TransferId>,
     pub on_clear: UiCallback,
+    pub on_clear_failed: UiCallback,
     pub on_collapse: UiCallback,
 }
 
@@ -59,6 +61,7 @@ pub fn render_transfer_panel(
             has_active,
             has_clearable,
             cb.on_clear,
+            cb.on_clear_failed,
             cb.on_collapse,
         ));
 
@@ -115,6 +118,7 @@ pub fn render_transfer_panel(
         on_resume: Rc::new(cb.on_resume),
         on_retry: Rc::new(cb.on_retry),
         on_cancel: Rc::new(cb.on_cancel),
+        on_remove: Rc::new(cb.on_remove),
     });
     let jobs = Rc::new(snapshot.jobs.clone());
     let count = jobs.len();
@@ -148,6 +152,7 @@ fn render_header(
     has_active: bool,
     has_clearable: bool,
     on_clear: UiCallback,
+    on_clear_failed: UiCallback,
     on_collapse: UiCallback,
 ) -> impl IntoElement {
     let mut left = div()
@@ -242,6 +247,17 @@ fn render_header(
             .child(div().w(px(1.0)).h(px(16.0)).mx(px(4.0)).bg(p.border_subtle));
     }
 
+    if summary.failed_count > 0 {
+        right = right.child(header_btn(
+            p,
+            "tr-clear-failed",
+            "Clear failed",
+            Some(IconName::Trash),
+            false,
+            true,
+            on_clear_failed,
+        ));
+    }
     right = right
         .child(header_btn(
             p,
@@ -249,6 +265,7 @@ fn render_header(
             "Clear done",
             None,
             !has_clearable,
+            false,
             on_clear,
         ))
         .child(header_btn(
@@ -256,6 +273,7 @@ fn render_header(
             "tr-hide",
             "Hide",
             Some(IconName::ChevronDown),
+            false,
             false,
             on_collapse,
         ));
@@ -295,9 +313,16 @@ fn header_btn(
     label: &'static str,
     glyph: Option<IconName>,
     muted: bool,
+    danger: bool,
     on_click: UiCallback,
 ) -> impl IntoElement {
-    let fg = if muted { p.text_muted } else { p.text_primary };
+    let fg = if danger {
+        p.status_error
+    } else if muted {
+        p.text_muted
+    } else {
+        p.text_primary
+    };
     let mut btn = div()
         .id(id)
         .h(px(26.0))
@@ -307,8 +332,20 @@ fn header_btn(
         .gap(px(4.0))
         .rounded(px(7.0))
         .border_1()
-        .border_color(if muted { p.border_subtle } else { p.border })
-        .bg(if muted { p.bg_pane } else { p.bg_pill_idle })
+        .border_color(if danger {
+            p.status_error
+        } else if muted {
+            p.border_subtle
+        } else {
+            p.border
+        })
+        .bg(if danger {
+            p.error_container
+        } else if muted {
+            p.bg_pane
+        } else {
+            p.bg_pill_idle
+        })
         .text_size(px(11.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)

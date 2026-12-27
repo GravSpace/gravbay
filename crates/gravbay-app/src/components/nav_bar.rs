@@ -20,6 +20,7 @@ pub struct NavBarProps<'a> {
     pub current_path: &'a RemotePath,
     pub host_label: Option<&'a str>,
     pub protocol: Option<ProtocolKind>,
+    pub is_pool: bool,
     pub can_back: bool,
     pub can_forward: bool,
     pub can_up: bool,
@@ -43,9 +44,13 @@ pub struct NavBarCallbacks {
 
 /// Render the 44 px navigation row with Back/Forward/Up/Refresh and pill breadcrumb omnibox.
 pub fn render_nav_bar(p: Palette, props: NavBarProps<'_>, cb: NavBarCallbacks) -> impl IntoElement {
-    let lead_el = match props.protocol {
-        Some(kind) => protocol_glyph(kind, 14.0, p.text_secondary).into_any_element(),
-        None => icon(IconName::House, 14.0, p.text_secondary).into_any_element(),
+    let lead_el = if props.is_pool {
+        icon(IconName::Database, 14.0, p.text_secondary).into_any_element()
+    } else {
+        match props.protocol {
+            Some(kind) => protocol_glyph(kind, 14.0, p.text_secondary).into_any_element(),
+            None => icon(IconName::House, 14.0, p.text_secondary).into_any_element(),
+        }
     };
     let crumbs = props.current_path.breadcrumbs();
     let total = crumbs.len();

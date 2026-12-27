@@ -4001,6 +4001,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "suppaftp",
  "tokio",
  "tokio-rustls",

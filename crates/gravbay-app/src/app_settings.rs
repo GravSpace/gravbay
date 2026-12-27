@@ -38,13 +38,58 @@ impl GravbayApp {
             .try_lock()
             .map(|s| s.entries())
             .unwrap_or_default();
+        let pool_enc_card = crate::components::settings_pool_encryption::render_pool_encryption_card(
+            p,
+            crate::components::settings_pool_encryption::PoolEncryptionCardProps {
+                settings: &self.bookmarks.config.pool_encryption,
+                has_saved_key: self.has_pool_group_key(),
+                revealed_key: self
+                    .pool_revealed_key
+                    .as_ref()
+                    .map(gravbay_core::SecretString::expose_secret),
+                key_input: self.pool_key_input.as_ref(),
+            },
+            crate::components::settings_pool_encryption::PoolEncryptionCallbacks {
+                on_mode: on_view_arg(cx, |this, mode, _, cx| {
+                    this.set_pool_group_mode(mode, cx);
+                }),
+                on_toggle_skip_member_enc: on_view(cx, |this, _, cx| {
+                    let next = !this.bookmarks.config.pool_encryption.skip_if_member_encrypted;
+                    this.bookmarks.config.pool_encryption.skip_if_member_encrypted = next;
+                    let _ = this.bookmarks.save();
+                    cx.notify();
+                }),
+                on_save_passphrase: on_view(cx, |this, _, cx| {
+                    this.save_pool_group_passphrase(cx);
+                }),
+                on_toggle_reveal: on_view(cx, |this, _, cx| {
+                    this.toggle_reveal_pool_group_key(cx);
+                }),
+                on_copy_bundle: on_view(cx, |this, _, cx| {
+                    this.copy_pool_group_bundle(cx);
+                }),
+                on_import_bundle: on_view(cx, |this, _, cx| {
+                    this.import_pool_group_bundle(cx);
+                }),
+            },
+        )
+        .into_any_element();
         render_settings_modal(
             p,
             &self.bookmarks.config,
             tab,
             &known_hosts,
+            pool_enc_card,
             SettingsModalCallbacks {
-                on_select_tab: on_view_arg(cx, |this, next, _, cx| {
+                on_select_tab: on_view_arg(cx, |this, next, w, cx| {
+                    if next == SettingsTab::Security && this.pool_key_input.is_none() {
+                        this.pool_key_input = Some(crate::app_ops::create_input(
+                            w,
+                            cx,
+                            "Enter shared Pool Group passphrase",
+                            "",
+                        ));
+                    }
                     this.modal = Some(ActiveModal::Settings { tab: next });
                     cx.notify();
                 }),

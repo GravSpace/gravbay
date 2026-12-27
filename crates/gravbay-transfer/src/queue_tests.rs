@@ -390,3 +390,49 @@ async fn reconnect_factory_swaps_dropped_session_and_completes() {
         Some(&b"hello-reconnect".to_vec())
     );
 }
+
+#[tokio::test]
+async fn clear_failed_and_remove_job_drop_failed_only() {
+    let broken_state = Arc::new(Mutex::new(MockState {
+        fail_writes: 10,
+        ..MockState::default()
+    }));
+    let broken = Arc::new(MockFs::new(broken_state));
+    let queue = TransferQueue::new(
+        tokio::runtime::Handle::current(),
+        1,
+        ConflictRule::Overwrite,
+        RetryPolicy {
+            max_attempts: 1,
+            base_delay: Duration::from_millis(5),
+            max_delay: Duration::from_millis(5),
+        },
+        None,
+    );
+    queue.set_session(Some("m".into()), Some(broken));
+    let id1 = queue.enqueue_upload(
+        temp_file("fail1.bin", b"a"),
+        RemotePath::parse("/fail1.bin").expect("path"),
+        1,
+    );
+    let id2 = queue.enqueue_upload(
+        temp_file("fail2.bin", b"b"),
+        RemotePath::parse("/fail2.bin").expect("path"),
+        1,
+    );
+    wait_for(&queue, |s| {
+        s.jobs.len() == 2
+            && s.jobs
+                .iter()
+                .all(|j| matches!(j.state, TransferState::Failed { .. }))
+    })
+    .await;
+
+    queue.remove_job(id1);
+    let after_one = queue.snapshot();
+    assert_eq!(after_one.jobs.len(), 1);
+    assert_eq!(after_one.jobs[0].id, id2);
+
+    queue.clear_failed();
+    assert!(queue.snapshot().jobs.is_empty());
+}

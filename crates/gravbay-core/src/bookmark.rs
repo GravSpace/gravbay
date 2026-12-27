@@ -20,6 +20,8 @@ pub enum ProtocolKind {
     S3,
     /// Telegram MTProto personal cloud storage (private channel or Saved Messages).
     Telegram,
+    /// Google Drive cloud storage via OAuth 2.0 PKCE + Drive API v3.
+    GoogleDrive,
 }
 
 impl ProtocolKind {
@@ -29,7 +31,7 @@ impl ProtocolKind {
         match self {
             Self::Sftp => 22,
             Self::Ftp | Self::Ftps => 21,
-            Self::WebDav | Self::S3 | Self::Telegram => 443,
+            Self::WebDav | Self::S3 | Self::Telegram | Self::GoogleDrive => 443,
         }
     }
 
@@ -43,6 +45,7 @@ impl ProtocolKind {
             Self::WebDav => "WebDAV",
             Self::S3 => "S3",
             Self::Telegram => "Telegram",
+            Self::GoogleDrive => "Google Drive",
         }
     }
 }
@@ -98,6 +101,18 @@ pub enum AuthMethod {
         #[serde(default)]
         use_topics: bool,
     },
+    /// Google Drive OAuth 2.0 (optional client secret and refresh token live in OS keychain).
+    GoogleDrive {
+        /// OAuth 2.0 Client ID from Google Cloud Console.
+        client_id: String,
+        /// Drive root folder name created/synced by Gravbay (default `"gravbay"`).
+        #[serde(default = "default_gdrive_folder")]
+        root_folder: String,
+    },
+}
+
+fn default_gdrive_folder() -> String {
+    "gravbay".to_string()
 }
 
 /// Saved server or cloud storage connection bookmark.
@@ -183,6 +198,7 @@ impl Bookmark {
                     | ProtocolKind::WebDav
                     | ProtocolKind::S3
                     | ProtocolKind::Telegram
+                    | ProtocolKind::GoogleDrive
             ),
         }
     }
@@ -201,6 +217,18 @@ impl Bookmark {
     #[must_use]
     pub fn encryption_keychain_key(&self) -> String {
         format!("{}:enc", self.keychain_key())
+    }
+
+    /// Separate keychain identifier for Google Drive OAuth client secret.
+    #[must_use]
+    pub fn google_client_secret_keychain_key(&self) -> String {
+        format!("googledrive:{}:client_secret", self.id)
+    }
+
+    /// Separate keychain identifier for Google Drive OAuth refresh token.
+    #[must_use]
+    pub fn google_refresh_token_keychain_key(&self) -> String {
+        format!("googledrive:{}:refresh_token", self.id)
     }
 }
 

@@ -38,6 +38,7 @@ pub enum ActiveModal {
     Settings {
         tab: SettingsTab,
     },
+    PoolManager(crate::state::pool::PoolDraft),
     CommandPalette {
         query: String,
     },
@@ -113,6 +114,10 @@ pub struct BookmarkDraft {
     pub encrypt_files: bool,
     pub use_topics: bool,
     pub enc_passphrase: String,
+    pub gd_signing_in: bool,
+    pub gd_has_token: bool,
+    pub gd_pending_token: Option<String>,
+    pub gd_use_custom_oauth: bool,
     pub force_path_style: bool,
     pub use_tls: Option<bool>,
     pub implicit_tls: bool,
@@ -142,6 +147,10 @@ impl BookmarkDraft {
             encrypt_files: false,
             use_topics: false,
             enc_passphrase: String::new(),
+            gd_signing_in: false,
+            gd_has_token: false,
+            gd_pending_token: None,
+            gd_use_custom_oauth: !gravbay_protocols::googledrive::has_builtin_oauth_client(),
             force_path_style: false,
             use_tls: None,
             implicit_tls: false,
@@ -208,7 +217,31 @@ impl BookmarkDraft {
                     *encrypt_files,
                     *use_topics,
                 ),
+                AuthMethod::GoogleDrive {
+                    client_id,
+                    root_folder,
+                } => (
+                    "googledrive",
+                    root_folder.clone(),
+                    client_id.clone(),
+                    String::new(),
+                    gravbay_core::TelegramTarget::Channel,
+                    String::new(),
+                    false,
+                    false,
+                ),
             };
+        let has_builtin_gd = gravbay_protocols::googledrive::has_builtin_oauth_client();
+        let gd_use_custom_oauth = if bm.protocol == ProtocolKind::GoogleDrive {
+            !username.trim().is_empty() || !has_builtin_gd
+        } else {
+            !has_builtin_gd
+        };
+        let gd_has_token = bm.protocol == ProtocolKind::GoogleDrive
+            && matches!(
+                gravbay_core::CredentialStore::get_secret(&crate::keyring_store::KeyringStore, &bm.keychain_key()),
+                Ok(Some(s)) if !s.expose_secret().is_empty()
+            );
         Self {
             id: Some(bm.id.clone()),
             name: bm.name.clone(),
@@ -230,6 +263,10 @@ impl BookmarkDraft {
             encrypt_files,
             use_topics,
             enc_passphrase: String::new(),
+            gd_signing_in: false,
+            gd_has_token,
+            gd_pending_token: None,
+            gd_use_custom_oauth,
             force_path_style: bm.force_path_style,
             use_tls: bm.use_tls,
             implicit_tls: bm.implicit_tls,
@@ -240,8 +277,11 @@ impl BookmarkDraft {
     pub fn to_bookmark(&self) -> Result<Bookmark, String> {
         let is_s3 = self.protocol == ProtocolKind::S3;
         let is_tg = self.protocol == ProtocolKind::Telegram;
+        let is_gd = self.protocol == ProtocolKind::GoogleDrive;
         let host = if is_tg {
             "telegram.org"
+        } else if is_gd {
+            "drive.google.com"
         } else {
             self.host.trim()
         };
@@ -249,10 +289,15 @@ impl BookmarkDraft {
         if is_s3 && bucket.is_empty() {
             return Err("S3 bucket name cannot be empty.".to_string());
         }
-        if !is_s3 && !is_tg && host.is_empty() {
+        let requires_gd_client_id =
+            self.gd_use_custom_oauth || !gravbay_protocols::googledrive::has_builtin_oauth_client();
+        if is_gd && requires_gd_client_id && self.username.trim().is_empty() {
+            return Err("Google OAuth Client ID cannot be empty.".to_string());
+        }
+        if !is_s3 && !is_tg && !is_gd && host.is_empty() {
             return Err("Host cannot be empty.".to_string());
         }
-        let port: u16 = if (is_s3 || is_tg) && self.port.trim().is_empty() {
+        let port: u16 = if (is_s3 || is_tg || is_gd) && self.port.trim().is_empty() {
             443
         } else {
             self.port
@@ -264,6 +309,8 @@ impl BookmarkDraft {
             bucket
         } else if is_tg {
             "Telegram Drive"
+        } else if is_gd {
+            "Google Drive"
         } else {
             host
         };
@@ -312,6 +359,23 @@ impl BookmarkDraft {
                 encrypt_files: self.encrypt_files,
                 use_topics: self.tg_target == gravbay_core::TelegramTarget::Supergroup
                     && self.use_topics,
+            }
+        } else if is_gd {
+            let root = self.base_path.trim();
+            let client_id = if self.gd_use_custom_oauth
+                || !gravbay_protocols::googledrive::has_builtin_oauth_client()
+            {
+                self.username.trim().to_string()
+            } else {
+                String::new()
+            };
+            AuthMethod::GoogleDrive {
+                client_id,
+                root_folder: if root.is_empty() {
+                    "gravbay".to_string()
+                } else {
+                    root.to_string()
+                },
             }
         } else if is_s3 {
             AuthMethod::S3AccessKey {

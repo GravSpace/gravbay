@@ -16,6 +16,7 @@ use crate::theme::Palette;
 pub(crate) fn render_security_tab(
     p: Palette,
     known_hosts: &[(String, String)],
+    pool_enc_card: gpui_kit::AnyElement,
     cb: Rc<SettingsModalCallbacks>,
 ) -> impl IntoElement {
     let cb_exp = cb.clone();
@@ -52,6 +53,7 @@ pub(crate) fn render_security_tab(
         .flex()
         .flex_col()
         .gap(px(10.0))
+        .child(pool_enc_card)
         .child(
             div()
                 .p(px(10.0))

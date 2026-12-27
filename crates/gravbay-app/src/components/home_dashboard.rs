@@ -8,12 +8,13 @@ use gpui_kit::{
     div, img, px, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, StyledImage,
 };
-use gravbay_core::Bookmark;
+use gravbay_core::{Bookmark, StoragePool};
 
 use crate::components::chrome_ui::{connected_badge, disconnected_badge};
 use crate::components::home_dashboard_cards::{
     kpi_card, protocol_breakdown, section_label, server_card,
 };
+use crate::components::home_dashboard_pools::render_home_pools_section;
 use crate::components::{ArgCallback, UiCallback};
 use crate::icons::{icon, protocol_glyph, BRAND_LOGO_PATH};
 use crate::state::tabs::{BookmarkConnState, SessionTab, TabConnState};
@@ -22,6 +23,8 @@ use crate::theme::Palette;
 /// Summary metrics shown at the top of the Home dashboard.
 pub struct DashboardStats<'a> {
     pub bookmarks: &'a [Bookmark],
+    pub pools: &'a [StoragePool],
+    pub pool_group_encrypted: bool,
     pub tabs: &'a [SessionTab],
     pub conn_states: &'a HashMap<String, BookmarkConnState>,
     pub active_transfers: usize,
@@ -33,6 +36,9 @@ pub struct DashboardCallbacks {
     pub on_new_bookmark: UiCallback,
     pub on_import_ssh: UiCallback,
     pub on_open_queue: UiCallback,
+    pub on_new_pool: UiCallback,
+    pub on_open_pool: ArgCallback<String>,
+    pub on_edit_pool: ArgCallback<String>,
     pub on_connect: ArgCallback<String>,
     pub on_connect_new_tab: ArgCallback<String>,
     pub on_edit: ArgCallback<String>,
@@ -199,6 +205,26 @@ pub fn render_home_dashboard(
                 p.text_secondary
             },
             Some(Box::new(move |w, cx| (cb_q.on_open_queue)(w, cx))),
+        ))
+        .child(kpi_card(
+            p,
+            "kpi-pools",
+            "Storage pools",
+            stats.pools.len().to_string(),
+            if stats.pools.is_empty() {
+                "Combine drives".to_string()
+            } else if stats.pool_group_encrypted {
+                "Group encrypted".to_string()
+            } else {
+                "Not encrypted".to_string()
+            },
+            IconName::Database,
+            if stats.pool_group_encrypted && !stats.pools.is_empty() {
+                p.status_success
+            } else {
+                p.primary
+            },
+            None,
         ));
 
     let mut content = div()
@@ -287,7 +313,14 @@ pub fn render_home_dashboard(
             .child(session_grid);
     }
 
-    content = content.child(section_label(p, "Server connections"));
+    content = content
+        .child(render_home_pools_section(
+            p,
+            stats.pools,
+            stats.pool_group_encrypted,
+            cb.clone(),
+        ))
+        .child(section_label(p, "Server connections"));
     if stats.bookmarks.is_empty() {
         let cb_empty = cb.clone();
         content = content.child(

@@ -106,7 +106,17 @@ impl GravbayApp {
                 return;
             }
         }
-        if !draft.password.is_empty() {
+        if draft.protocol == ProtocolKind::GoogleDrive {
+            if let Some(packed) = draft.gd_pending_token {
+                if let Err(err) =
+                    KeyringStore.set_secret(&bookmark.keychain_key(), &SecretString::new(packed))
+                {
+                    self.show_toast(Toast::error(err.to_string()));
+                    cx.notify();
+                    return;
+                }
+            }
+        } else if !draft.password.is_empty() {
             if let Err(err) = KeyringStore
                 .set_secret(&bookmark.keychain_key(), &SecretString::new(draft.password))
             {
@@ -263,6 +273,15 @@ impl GravbayApp {
                             Err(err) => this.show_toast(Toast::error(err.to_string())),
                         }
                         cx.notify();
+                    }),
+                    on_toggle_google_custom: on_view(cx, |this, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.gd_use_custom_oauth = !d.gd_use_custom_oauth;
+                            cx.notify();
+                        }
+                    }),
+                    on_google_sign_in: on_view(cx, |this, _, cx| {
+                        this.start_google_drive_signin(cx);
                     }),
                     on_test: on_view(cx, |this, _, cx| this.test_bookmark_modal(cx)),
                     on_save: on_view(cx, |this, _, cx| this.save_bookmark_modal(cx)),

@@ -5,6 +5,7 @@ pub mod browser;
 pub mod chmod;
 pub mod clipboard;
 pub mod modal;
+pub mod pool;
 pub mod preview;
 pub mod tabs;
 pub mod telegram;

@@ -21,6 +21,8 @@ impl GravbayApp {
             p,
             DashboardStats {
                 bookmarks: &self.bookmarks.config.bookmarks,
+                pools: &self.bookmarks.config.pools,
+                pool_group_encrypted: self.bookmarks.config.pool_encryption.mode.is_enabled(),
                 tabs: self.tabs.tabs(),
                 conn_states: &conn_states,
                 active_transfers: self.transfer_snapshot.summary.active_count,
@@ -36,6 +38,29 @@ impl GravbayApp {
                 on_open_queue: on_view(cx, |this, _, cx| {
                     this.transfer_panel_open = true;
                     cx.notify();
+                }),
+                on_new_pool: on_view(cx, |this, w, cx| {
+                    this.open_pool_modal(None, crate::state::pool::PoolModalTab::Members, w, cx);
+                }),
+                on_open_pool: on_view_arg(cx, |this, id: String, _, cx| {
+                    this.open_pool_session(&id, cx);
+                }),
+                on_edit_pool: on_view_arg(cx, |this, id: String, w, cx| {
+                    let existing = this
+                        .bookmarks
+                        .config
+                        .pools
+                        .iter()
+                        .find(|p| p.id == id)
+                        .cloned();
+                    if let Some(pool) = existing {
+                        this.open_pool_modal(
+                            Some(&pool),
+                            crate::state::pool::PoolModalTab::Members,
+                            w,
+                            cx,
+                        );
+                    }
                 }),
                 on_connect: on_view_arg(cx, |this, id: String, _, cx| {
                     this.focus_or_connect_bookmark(&id, cx);

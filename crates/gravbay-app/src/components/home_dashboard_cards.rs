@@ -265,6 +265,7 @@ pub(crate) fn protocol_breakdown(bookmarks: &[Bookmark]) -> String {
     let mut ftp = 0_usize;
     let mut webdav = 0_usize;
     let mut telegram = 0_usize;
+    let mut gdrive = 0_usize;
     for b in bookmarks {
         match b.protocol {
             ProtocolKind::Sftp => sftp += 1,
@@ -272,6 +273,7 @@ pub(crate) fn protocol_breakdown(bookmarks: &[Bookmark]) -> String {
             ProtocolKind::Ftp | ProtocolKind::Ftps => ftp += 1,
             ProtocolKind::WebDav => webdav += 1,
             ProtocolKind::Telegram => telegram += 1,
+            ProtocolKind::GoogleDrive => gdrive += 1,
         }
     }
     let mut parts = Vec::new();
@@ -289,6 +291,9 @@ pub(crate) fn protocol_breakdown(bookmarks: &[Bookmark]) -> String {
     }
     if telegram > 0 {
         parts.push(format!("{telegram} Telegram"));
+    }
+    if gdrive > 0 {
+        parts.push(format!("{gdrive} GDrive"));
     }
     parts.join(" · ")
 }

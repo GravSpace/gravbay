@@ -24,6 +24,7 @@ pub(crate) struct RowCallbacks {
     pub on_resume: Rc<ArgCallback<TransferId>>,
     pub on_retry: Rc<ArgCallback<TransferId>>,
     pub on_cancel: Rc<ArgCallback<TransferId>>,
+    pub on_remove: Rc<ArgCallback<TransferId>>,
 }
 
 /// Render a single full-width transfer row aligned with Gravbay's M3 tonal palette.
@@ -172,9 +173,10 @@ fn render_controls(p: Palette, job: &TransferJob, cb: &RowCallbacks) -> impl Int
                     false,
                     move |w, cx| on_pause(id, w, cx),
                 ))
-                .child(cancel_icon_btn(
+                .child(dismiss_icon_btn(
                     p,
                     format!("cancel-{}", id.0),
+                    "Cancel",
                     move |w, cx| {
                         on_cancel(id, w, cx);
                     },
@@ -192,9 +194,10 @@ fn render_controls(p: Palette, job: &TransferJob, cb: &RowCallbacks) -> impl Int
                     true,
                     move |w, cx| on_resume(id, w, cx),
                 ))
-                .child(cancel_icon_btn(
+                .child(dismiss_icon_btn(
                     p,
                     format!("cancel-{}", id.0),
+                    "Cancel",
                     move |w, cx| {
                         on_cancel(id, w, cx);
                     },
@@ -202,14 +205,22 @@ fn render_controls(p: Palette, job: &TransferJob, cb: &RowCallbacks) -> impl Int
         }
         TransferState::Failed { .. } | TransferState::Cancelled => {
             let on_retry = cb.on_retry.clone();
-            controls = controls.child(action_pill(
-                p,
-                format!("ret-{}", id.0),
-                "Retry",
-                Some(IconName::RefreshCw),
-                false,
-                move |w, cx| on_retry(id, w, cx),
-            ));
+            let on_remove = cb.on_remove.clone();
+            controls = controls
+                .child(action_pill(
+                    p,
+                    format!("ret-{}", id.0),
+                    "Retry",
+                    Some(IconName::RefreshCw),
+                    false,
+                    move |w, cx| on_retry(id, w, cx),
+                ))
+                .child(dismiss_icon_btn(
+                    p,
+                    format!("rem-{}", id.0),
+                    "Remove",
+                    move |w, cx| on_remove(id, w, cx),
+                ));
         }
         TransferState::Completed | TransferState::Skipped => {}
     }
@@ -266,9 +277,10 @@ fn action_pill(
     btn.child(label)
 }
 
-fn cancel_icon_btn(
+fn dismiss_icon_btn(
     p: Palette,
     id: String,
+    tip: &'static str,
     on_click: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -281,7 +293,7 @@ fn cancel_icon_btn(
         .rounded(px(6.0))
         .hover(move |s| s.bg(p.error_container))
         .cursor_pointer()
-        .tooltip(move |w, cx| m3_tooltip(p, "Cancel", None).build(w, cx))
+        .tooltip(move |w, cx| m3_tooltip(p, tip, None).build(w, cx))
         .on_click(move |_, w, cx| on_click(w, cx))
         .child(icon(IconName::X, 12.5, p.text_muted))
 }

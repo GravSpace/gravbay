@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
-use crate::{Bookmark, BookmarkGroup, CoreError, CoreResult};
+use crate::{Bookmark, BookmarkGroup, CoreError, CoreResult, PoolEncryptionSettings, StoragePool};
 
 /// Default number of simultaneous file transfers.
 pub const DEFAULT_CONCURRENCY: usize = 3;
@@ -74,6 +74,12 @@ pub struct AppConfig {
     pub groups: Vec<BookmarkGroup>,
     /// Saved bookmarks (no passwords or secret keys).
     pub bookmarks: Vec<Bookmark>,
+    /// Shared client-side encryption settings for the Storage Pool group (key in OS keychain).
+    #[serde(default)]
+    pub pool_encryption: PoolEncryptionSettings,
+    /// Saved 9Drive-style unified storage pools (zero secrets).
+    #[serde(default)]
+    pub pools: Vec<StoragePool>,
 }
 
 impl Default for AppConfig {
@@ -89,6 +95,8 @@ impl Default for AppConfig {
             skipped_update_version: None,
             groups: Vec::new(),
             bookmarks: Vec::new(),
+            pool_encryption: PoolEncryptionSettings::default(),
+            pools: Vec::new(),
         }
     }
 }

@@ -101,6 +101,9 @@ pub fn render_tab_bar(
             p.text_muted
         });
         let tab_icon_el = match tab.bookmark.as_ref() {
+            Some(b) if b.id.starts_with("pool:") => {
+                icon(IconName::Database, 14.0, icon_color).into_any_element()
+            }
             Some(b) => protocol_glyph(b.protocol, 14.0, icon_color).into_any_element(),
             None => icon(IconName::Folder, 14.0, icon_color).into_any_element(),
         };

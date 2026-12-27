@@ -10,6 +10,8 @@ pub mod error;
 pub mod fs;
 pub mod host_key;
 pub mod path;
+pub mod pool;
+pub mod pool_share_key;
 pub mod share_key;
 pub mod ssh_config;
 
@@ -20,9 +22,15 @@ pub use entry::{EntryKind, Permissions, RemoteEntry};
 pub use error::{CoreError, CoreResult};
 pub use fs::{
     FsCapabilities, MemberRole, MultipartResumeState, RemoteAccessSnapshot, RemoteAccessSummary,
-    RemoteFs, RemoteInviteLink, RemoteMember, RemoteReader, RemoteWriter, UploadPartRecord,
+    RemoteFs, RemoteInviteLink, RemoteMember, RemoteReader, RemoteWriter, StorageQuota,
+    UploadPartRecord,
 };
 pub use host_key::{format_sha256_fingerprint, HostKeyStatus, HostKeyStore};
 pub use path::RemotePath;
+pub use pool::{
+    PoolEncryptionMode, PoolEncryptionSettings, PoolMemberConfig, PoolMemberQuota,
+    PoolQuotaSummary, RoutingPolicy, StoragePool, POOL_GROUP_KEYCHAIN_KEY,
+};
+pub use pool_share_key::{PoolShareBundle, POOL_SHARE_BUNDLE_PREFIX};
 pub use share_key::{TelegramShareBundle, SHARE_BUNDLE_PREFIX};
 pub use ssh_config::{parse_ssh_config, SshHostEntry};

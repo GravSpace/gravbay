@@ -38,6 +38,7 @@ pub fn render_settings_modal(
     cfg: &AppConfig,
     tab: SettingsTab,
     known_hosts: &[(String, String)],
+    pool_enc_card: gpui_kit::AnyElement,
     cb: SettingsModalCallbacks,
 ) -> impl IntoElement {
     let cb = Rc::new(cb);
@@ -45,7 +46,9 @@ pub fn render_settings_modal(
     let content = match tab {
         SettingsTab::General => render_general_tab(p, cfg, cb.clone()).into_any_element(),
         SettingsTab::Transfers => render_transfers_tab(p, cfg, cb.clone()).into_any_element(),
-        SettingsTab::Security => render_security_tab(p, known_hosts, cb.clone()).into_any_element(),
+        SettingsTab::Security => {
+            render_security_tab(p, known_hosts, pool_enc_card, cb.clone()).into_any_element()
+        }
     };
 
     let cb_close = cb.clone();

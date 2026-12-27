@@ -1,10 +1,14 @@
 //! Bookmark subtitle formatting, auto-grouping threshold, and context menu builder.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::{
+    div, px, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled,
+};
 use gravbay_core::{Bookmark, ProtocolKind};
 
 use crate::components::chrome_ui::{m3_menu_item, styled_menu};
@@ -216,6 +220,130 @@ pub(crate) fn build_bookmark_menu(
         false,
         move |_, w, cx| (c5.on_delete_id)(id_del.clone(), w, cx),
     ))
+}
+
+/// Collapse state for the sidebar `Pinned` section and its bookmark groups.
+pub struct SidebarCollapseState<'a> {
+    pub pinned_collapsed: bool,
+    pub collapsed_groups: &'a HashSet<String>,
+}
+
+/// Render the quiet empty-state card inside `Pinned`.
+pub(crate) fn empty_bookmarks_card(p: Palette) -> impl IntoElement {
+    div()
+        .mx(px(4.0))
+        .px(px(12.0))
+        .py(px(14.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .rounded(px(10.0))
+        .bg(p.bg_pill_idle)
+        .border_1()
+        .border_color(p.border_subtle)
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_secondary)
+                .child("No pinned servers"),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(p.text_muted)
+                .child("Click + or import ~/.ssh/config."),
+        )
+}
+
+/// Render the collapsible `Pinned` section title button.
+pub(crate) fn pinned_toggle_label(
+    p: Palette,
+    count: usize,
+    collapsed: bool,
+    on_toggle: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let chevron = if collapsed {
+        IconName::ChevronRight
+    } else {
+        IconName::ChevronDown
+    };
+    let label = if collapsed && count > 0 {
+        format!("Pinned ({count})")
+    } else {
+        "Pinned".to_string()
+    };
+    div()
+        .id("bm-pinned-toggle")
+        .px(px(4.0))
+        .py(px(3.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(6.0))
+        .hover(move |s| s.bg(p.bg_hover))
+        .cursor_pointer()
+        .on_click(move |_, w, cx| on_toggle(w, cx))
+        .child(crate::icons::icon(chevron, 12.0, p.text_muted))
+        .child(
+            div()
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_muted)
+                .child(label),
+        )
+}
+
+/// Render a collapsible group label inside the sidebar `Pinned` list.
+pub(crate) fn group_toggle_header(
+    p: Palette,
+    group_name: String,
+    count: usize,
+    collapsed: bool,
+    on_toggle: impl Fn(String, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let key = group_name.clone();
+    let chevron = if collapsed {
+        IconName::ChevronRight
+    } else {
+        IconName::ChevronDown
+    };
+    div()
+        .id(SharedString::from(format!("bm-grp-{group_name}")))
+        .mt(px(6.0))
+        .mb(px(2.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .rounded(px(6.0))
+        .hover(move |s| s.bg(p.bg_hover))
+        .cursor_pointer()
+        .on_click(move |_, w, cx| on_toggle(key.clone(), w, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .min_w(px(0.0))
+                .child(crate::icons::icon(chevron, 11.5, p.text_muted))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text_muted)
+                        .truncate()
+                        .child(group_name),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(p.text_muted)
+                .child(count.to_string()),
+        )
 }
 
 #[cfg(test)]

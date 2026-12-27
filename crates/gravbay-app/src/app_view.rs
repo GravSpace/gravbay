@@ -58,6 +58,10 @@ impl GravbayApp {
         let tab = self.tabs.active();
         let host_label = tab.bookmark.as_ref().map(|b| b.name.as_str());
         let protocol = tab.bookmark.as_ref().map(|b| b.protocol);
+        let is_pool = tab
+            .bookmark
+            .as_ref()
+            .is_some_and(|b| b.id.starts_with("pool:"));
         let can_up = tab.fs.is_some() && !tab.browser.current_path.is_root();
         render_nav_bar(
             p,
@@ -65,6 +69,7 @@ impl GravbayApp {
                 current_path: &tab.browser.current_path,
                 host_label,
                 protocol,
+                is_pool,
                 can_back: tab.browser.can_go_back(),
                 can_forward: tab.browser.can_go_forward(),
                 can_up,
@@ -113,12 +118,57 @@ impl GravbayApp {
     pub(crate) fn build_sidebar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let home_active = self.tabs.active().fs.is_none();
         let conn_states = self.tabs.bookmark_conn_states();
+        let active_pool_id = self
+            .tabs
+            .active()
+            .bookmark
+            .as_ref()
+            .and_then(|b| b.id.strip_prefix("pool:"));
+        let pools_section = crate::components::sidebar_pools::render_sidebar_pools(
+            p,
+            &self.bookmarks.config.pools,
+            active_pool_id,
+            self.bookmarks.config.pool_encryption.mode.is_enabled(),
+            crate::components::sidebar_pools::SidebarPoolsCallbacks {
+                on_new_pool: on_view(cx, |this, w, cx| {
+                    this.open_pool_modal(None, crate::state::pool::PoolModalTab::Members, w, cx);
+                }),
+                on_open_pool: on_view_arg(cx, |this, id: String, _, cx| {
+                    this.open_pool_session(&id, cx);
+                }),
+                on_edit_pool: on_view_arg(cx, |this, id: String, w, cx| {
+                    let existing = this
+                        .bookmarks
+                        .config
+                        .pools
+                        .iter()
+                        .find(|p| p.id == id)
+                        .cloned();
+                    if let Some(pool) = existing {
+                        this.open_pool_modal(
+                            Some(&pool),
+                            crate::state::pool::PoolModalTab::Members,
+                            w,
+                            cx,
+                        );
+                    }
+                }),
+            },
+        )
+        .into_any_element();
         render_sidebar(
             p,
-            &self.bookmarks.config.bookmarks,
-            self.bookmarks.selected_id.as_deref(),
-            home_active,
-            &conn_states,
+            crate::components::sidebar::SidebarProps {
+                bookmarks: &self.bookmarks.config.bookmarks,
+                selected_id: self.bookmarks.selected_id.as_deref(),
+                home_active,
+                collapse: crate::components::sidebar_helpers::SidebarCollapseState {
+                    pinned_collapsed: self.pinned_collapsed,
+                    collapsed_groups: &self.collapsed_groups,
+                },
+                conn_states: &conn_states,
+            },
+            pools_section,
             SidebarCallbacks {
                 on_home: on_view(cx, |this, _, cx| {
                     let prev_fs = {
@@ -136,6 +186,16 @@ impl GravbayApp {
                     }
                     this.sync_queue_session();
                     this.close_preview(cx);
+                }),
+                on_toggle_pinned: on_view(cx, |this, _, cx| {
+                    this.pinned_collapsed = !this.pinned_collapsed;
+                    cx.notify();
+                }),
+                on_toggle_group: on_view_arg(cx, |this, group: String, _, cx| {
+                    if !this.collapsed_groups.remove(&group) {
+                        this.collapsed_groups.insert(group);
+                    }
+                    cx.notify();
                 }),
                 on_select: on_view_arg(cx, |this, id, _, cx| {
                     this.bookmarks.selected_id = Some(id);

@@ -48,18 +48,21 @@ pub struct BookmarkModalCallbacks {
     pub on_toggle_encrypt: UiCallback,
     pub on_toggle_topics: UiCallback,
     pub on_import_bundle: UiCallback,
+    pub on_toggle_google_custom: UiCallback,
+    pub on_google_sign_in: UiCallback,
     pub on_test: UiCallback,
     pub on_save: UiCallback,
     pub on_cancel: UiCallback,
 }
 
-const PROTOCOLS: [ProtocolKind; 6] = [
+const PROTOCOLS: [ProtocolKind; 7] = [
     ProtocolKind::Sftp,
     ProtocolKind::Ftp,
     ProtocolKind::Ftps,
     ProtocolKind::WebDav,
     ProtocolKind::S3,
     ProtocolKind::Telegram,
+    ProtocolKind::GoogleDrive,
 ];
 
 /// Render the centered bookmark editor dialog with monochrome obsidian segmented controls.
@@ -84,8 +87,12 @@ pub fn render_bookmark_modal(
                 ProtocolKind::WebDav => "proto-webdav",
                 ProtocolKind::S3 => "proto-s3",
                 ProtocolKind::Telegram => "proto-telegram",
+                ProtocolKind::GoogleDrive => "proto-gdrive",
             },
-            kind.display_name(),
+            match kind {
+                ProtocolKind::GoogleDrive => "GDrive",
+                other => other.display_name(),
+            },
             active,
             move |w, cx| cb_c(kind, w, cx),
         ));
@@ -130,6 +137,20 @@ pub fn render_bookmark_modal(
                 cb.on_toggle_encrypt,
                 cb.on_toggle_topics,
                 cb.on_import_bundle,
+            ),
+        ),
+        ProtocolKind::GoogleDrive => form.child(
+            crate::components::bookmark_gdrive_fields::render_google_drive_fields(
+                p,
+                &inputs.username,
+                &inputs.password,
+                &inputs.base_path,
+                gravbay_protocols::googledrive::has_builtin_oauth_client(),
+                draft.gd_use_custom_oauth,
+                draft.gd_signing_in,
+                draft.gd_has_token,
+                cb.on_toggle_google_custom,
+                cb.on_google_sign_in,
             ),
         ),
         ProtocolKind::S3 => form

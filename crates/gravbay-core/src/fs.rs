@@ -33,6 +33,15 @@ impl MultipartResumeState {
     }
 }
 
+/// Backend storage quota metrics returned by providers that expose capacity (e.g. Google Drive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageQuota {
+    /// Bytes currently used on the remote backend (if reported).
+    pub used_bytes: Option<u64>,
+    /// Total capacity limit in bytes (`None` if unlimited or unknown).
+    pub limit_bytes: Option<u64>,
+}
+
 /// Feature capabilities exposed by a connected remote backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FsCapabilities {
@@ -348,6 +357,11 @@ pub trait RemoteFs: Send + Sync {
     /// Abort a previously suspended multipart upload to avoid orphaned storage parts.
     async fn abort_multipart_upload(&self, _path: &RemotePath, _upload_id: &str) -> CoreResult<()> {
         Ok(())
+    }
+
+    /// Return optional storage quota metrics (`used_bytes`, `limit_bytes`) when supported.
+    async fn storage_quota(&self) -> CoreResult<Option<StorageQuota>> {
+        Ok(None)
     }
 
     /// Return optional access/role summary for UI pills and Manage Access entry points.

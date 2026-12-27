@@ -57,6 +57,8 @@ jobs:
       - name: Package macOS .dmg (${{ matrix.arch }})
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          GRAVBAY_GOOGLE_CLIENT_ID: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_ID }}
+          GRAVBAY_GOOGLE_CLIENT_SECRET: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_SECRET }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_NOTARY_KEYCHAIN_PROFILE: ${{ secrets.APPLE_NOTARY_KEYCHAIN_PROFILE }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -95,6 +97,8 @@ jobs:
       - name: Package Linux AppImage and .deb
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          GRAVBAY_GOOGLE_CLIENT_ID: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_ID }}
+          GRAVBAY_GOOGLE_CLIENT_SECRET: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_SECRET }}
         run: |
           chmod +x scripts/package-linux.sh
           ./scripts/package-linux.sh "${VERSION}"
@@ -141,6 +145,8 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          GRAVBAY_GOOGLE_CLIENT_ID: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_ID }}
+          GRAVBAY_GOOGLE_CLIENT_SECRET: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_SECRET }}
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}

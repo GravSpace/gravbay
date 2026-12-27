@@ -13,7 +13,8 @@ use gravbay_core::Bookmark;
 
 use crate::components::chrome_ui::{connected_badge, disconnected_badge, m3_tooltip};
 use crate::components::sidebar_helpers::{
-    bookmark_subtitle, build_bookmark_menu, should_group_bookmarks,
+    bookmark_subtitle, build_bookmark_menu, empty_bookmarks_card, group_toggle_header,
+    pinned_toggle_label, should_group_bookmarks, SidebarCollapseState,
 };
 use crate::components::{ArgCallback, UiCallback};
 use crate::icons::{icon, protocol_glyph, BRAND_LOGO_PATH};
@@ -23,6 +24,8 @@ use crate::theme::Palette;
 /// Actions emitted by sidebar interactions and bookmark context menus.
 pub struct SidebarCallbacks {
     pub on_home: UiCallback,
+    pub on_toggle_pinned: UiCallback,
+    pub on_toggle_group: ArgCallback<String>,
     pub on_select: ArgCallback<String>,
     pub on_connect: ArgCallback<String>,
     pub on_reconnect: ArgCallback<String>,
@@ -37,110 +40,65 @@ pub struct SidebarCallbacks {
     pub on_settings: UiCallback,
 }
 
+/// Read-only view data passed into [`render_sidebar`].
+pub struct SidebarProps<'a> {
+    pub bookmarks: &'a [Bookmark],
+    pub selected_id: Option<&'a str>,
+    pub home_active: bool,
+    pub collapse: SidebarCollapseState<'a>,
+    pub conn_states: &'a HashMap<String, BookmarkConnState>,
+}
+
 /// Render the refined 232 px sidebar with subtle luminous pills and context menus.
 pub fn render_sidebar(
     p: Palette,
-    bookmarks: &[Bookmark],
-    selected_id: Option<&str>,
-    home_active: bool,
-    conn_states: &HashMap<String, BookmarkConnState>,
+    props: SidebarProps<'_>,
+    pools_section: gpui_kit::AnyElement,
     cb: SidebarCallbacks,
 ) -> impl IntoElement {
+    let SidebarProps {
+        bookmarks,
+        selected_id,
+        home_active,
+        collapse,
+        conn_states,
+    } = props;
     let shared = Rc::new(cb);
 
     let mut list = div().flex().flex_col().gap(px(3.0));
-    if bookmarks.is_empty() {
-        list = list.child(
-            div()
-                .mx(px(4.0))
-                .px(px(12.0))
-                .py(px(14.0))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .rounded(px(10.0))
-                .bg(p.bg_pill_idle)
-                .border_1()
-                .border_color(p.border_subtle)
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_secondary)
-                        .child("No pinned servers"),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child("Click + or import ~/.ssh/config."),
-                ),
-        );
-    } else if should_group_bookmarks(bookmarks) {
-        let mut order: Vec<String> = Vec::new();
-        for bm in bookmarks {
-            let label = bm
-                .group
-                .as_deref()
-                .map(str::trim)
-                .filter(|g| !g.is_empty())
-                .unwrap_or("Other")
-                .to_string();
-            if !order.contains(&label) {
-                order.push(label);
+    if !collapse.pinned_collapsed {
+        if bookmarks.is_empty() {
+            list = list.child(empty_bookmarks_card(p));
+        } else if should_group_bookmarks(bookmarks) {
+            let mut order: Vec<String> = Vec::new();
+            for bm in bookmarks {
+                let label = bm.group.as_deref().map(str::trim).filter(|g| !g.is_empty()).unwrap_or("Other").to_string();
+                if !order.contains(&label) {
+                    order.push(label);
+                }
             }
-        }
-        for group_name in order {
-            list = list.child(
-                div()
-                    .mt(px(8.0))
-                    .mb(px(2.0))
-                    .px(px(10.0))
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_muted)
-                    .child(group_name.clone()),
-            );
-            for bm in bookmarks.iter().filter(|b| {
-                b.group
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|g| !g.is_empty())
-                    .unwrap_or("Other")
-                    == group_name
-            }) {
-                let conn_state = conn_states
-                    .get(&bm.id)
-                    .copied()
-                    .unwrap_or(BookmarkConnState::Idle);
-                let is_selected = selected_id == Some(bm.id.as_str());
-                list = list.child(render_bookmark_row(
-                    p,
-                    bm,
-                    is_selected,
-                    conn_state,
-                    shared.clone(),
-                ));
+            for group_name in order {
+                let group_bms: Vec<&Bookmark> = bookmarks.iter().filter(|b| b.group.as_deref().map(str::trim).filter(|g| !g.is_empty()).unwrap_or("Other") == group_name).collect();
+                let grp_collapsed = collapse.collapsed_groups.contains(&group_name);
+                let cb_grp = shared.clone();
+                list = list.child(group_toggle_header(p, group_name, group_bms.len(), grp_collapsed, move |g, w, cx| (cb_grp.on_toggle_group)(g, w, cx)));
+                if !grp_collapsed {
+                    for bm in group_bms {
+                        let st = conn_states.get(&bm.id).copied().unwrap_or(BookmarkConnState::Idle);
+                        list = list.child(render_bookmark_row(p, bm, selected_id == Some(bm.id.as_str()), st, shared.clone()));
+                    }
+                }
             }
-        }
-    } else {
-        for bm in bookmarks {
-            let conn_state = conn_states
-                .get(&bm.id)
-                .copied()
-                .unwrap_or(BookmarkConnState::Idle);
-            let is_selected = selected_id == Some(bm.id.as_str());
-            list = list.child(render_bookmark_row(
-                p,
-                bm,
-                is_selected,
-                conn_state,
-                shared.clone(),
-            ));
+        } else {
+            for bm in bookmarks {
+                let st = conn_states.get(&bm.id).copied().unwrap_or(BookmarkConnState::Idle);
+                list = list.child(render_bookmark_row(p, bm, selected_id == Some(bm.id.as_str()), st, shared.clone()));
+            }
         }
     }
 
     let on_home_cb = shared.clone();
+    let on_toggle_pinned_cb = shared.clone();
     let on_import_cb = shared.clone();
     let on_new_cb = shared.clone();
     let on_settings_cb = shared.clone();
@@ -148,17 +106,13 @@ pub fn render_sidebar(
     let header = div()
         .mt(px(14.0))
         .mb(px(4.0))
-        .px(px(10.0))
+        .px(px(6.0))
         .flex()
         .items_center()
         .justify_between()
-        .child(
-            div()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text_muted)
-                .child("Pinned"),
-        )
+        .child(pinned_toggle_label(p, bookmarks.len(), collapse.pinned_collapsed, move |w, cx| {
+            (on_toggle_pinned_cb.on_toggle_pinned)(w, cx);
+        }))
         .child(
             div()
                 .flex()
@@ -220,7 +174,8 @@ pub fn render_sidebar(
             move |w, cx| (on_home_cb.on_home)(w, cx),
         ))
         .child(header)
-        .child(list);
+        .child(list)
+        .child(pools_section);
 
     let footer = div()
         .flex_shrink_0()

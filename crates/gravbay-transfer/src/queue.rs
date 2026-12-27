@@ -304,6 +304,27 @@ impl TransferQueue {
         }
     }
 
+    /// Remove failed jobs from the list.
+    pub fn clear_failed(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.jobs.retain(|j| !matches!(j.state, TransferState::Failed { .. }));
+            g.dirty = true;
+            g.bump_rev();
+        }
+    }
+
+    /// Remove a single non-active job from the list.
+    pub fn remove_job(&self, id: TransferId) {
+        if let Ok(mut g) = self.inner.lock() {
+            let before = g.jobs.len();
+            g.jobs.retain(|j| j.id != id || matches!(j.state, TransferState::Running | TransferState::Queued | TransferState::Paused));
+            if g.jobs.len() != before {
+                g.dirty = true;
+                g.bump_rev();
+            }
+        }
+    }
+
     /// Answer the active conflict prompt for `job_id`.
     pub fn resolve_conflict(&self, job_id: TransferId, decision: ConflictDecision) {
         if let Ok(mut g) = self.inner.lock() {

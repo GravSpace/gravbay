@@ -55,6 +55,8 @@ pub struct GravbayApp {
     pub(crate) toast: Option<Toast>,
     pub(crate) is_dark: bool,
     pub(crate) sidebar_open: bool,
+    pub(crate) pinned_collapsed: bool,
+    pub(crate) collapsed_groups: std::collections::HashSet<String>,
     pub(crate) transfer_queue: TransferQueue,
     pub(crate) transfer_snapshot: QueueSnapshot,
     pub(crate) transfer_panel_open: bool,
@@ -63,6 +65,12 @@ pub struct GravbayApp {
     pub(crate) bm_inputs: Option<BookmarkFormInputs>,
     pub(crate) tg_auth: Option<crate::app_telegram_auth::ActiveTelegramAuth>,
     pub(crate) tg_access_input: Option<Entity<InputState>>,
+    pub(crate) pool_name_input: Option<Entity<InputState>>,
+    pub(crate) pool_key_input: Option<Entity<InputState>>,
+    pub(crate) pool_revealed_key: Option<gravbay_core::SecretString>,
+    pub(crate) pool_reveal_gen: u64,
+    pub(crate) pool_clients:
+        std::collections::HashMap<String, Arc<gravbay_protocols::pool::PoolClient>>,
     pub(crate) preview: Option<PreviewState>,
     pub(crate) preview_editor: Option<Entity<EditorState>>,
     pub(crate) preview_editor_sub: Option<Subscription>,
@@ -118,6 +126,8 @@ impl GravbayApp {
             toast: None,
             is_dark,
             sidebar_open: true,
+            pinned_collapsed: false,
+            collapsed_groups: std::collections::HashSet::new(),
             transfer_queue,
             transfer_snapshot,
             transfer_panel_open: false,
@@ -126,6 +136,11 @@ impl GravbayApp {
             bm_inputs: None,
             tg_auth: None,
             tg_access_input: None,
+            pool_name_input: None,
+            pool_key_input: None,
+            pool_revealed_key: None,
+            pool_reveal_gen: 0,
+            pool_clients: std::collections::HashMap::new(),
             preview: None,
             preview_editor: None,
             preview_editor_sub: None,
@@ -158,6 +173,8 @@ impl GravbayApp {
         self.prompt_input = None;
         self.bm_inputs = None;
         self.tg_access_input = None;
+        self.pool_name_input = None;
+        self.pool_revealed_key = None;
         self.chmod_sub = None;
         self.copy_inputs.clear();
         self.copy_subs.clear();
@@ -177,6 +194,9 @@ impl GravbayApp {
         self.prompt_input = None;
         match id {
             "new_bookmark" => self.open_bookmark_form(BookmarkDraft::empty(), w, cx),
+            "new_pool" => {
+                self.open_pool_modal(None, crate::state::pool::PoolModalTab::Members, w, cx);
+            }
             "import_ssh" => match self.bookmarks.import_ssh_config() {
                 Ok(n) => self.show_toast(Toast::success(format!("Imported {n} SSH host(s)"))),
                 Err(err) => self.show_toast(Toast::error(err.to_string())),
@@ -380,6 +400,14 @@ impl Render for GravbayApp {
                     }),
                     on_clear: on_view(cx, |this, _, cx| {
                         this.transfer_queue.clear_completed();
+                        cx.notify();
+                    }),
+                    on_clear_failed: on_view(cx, |this, _, cx| {
+                        this.transfer_queue.clear_failed();
+                        cx.notify();
+                    }),
+                    on_remove: on_view_arg(cx, |this, id, _, cx| {
+                        this.transfer_queue.remove_job(id);
                         cx.notify();
                     }),
                     on_collapse: on_view(cx, |this, _, cx| {

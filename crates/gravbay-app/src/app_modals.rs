@@ -24,6 +24,11 @@ pub(crate) const PALETTE_ACTIONS: &[PaletteAction] = &[
         },
     },
     PaletteAction {
+        id: "new_pool",
+        label: "New storage pool",
+        shortcut: "",
+    },
+    PaletteAction {
         id: "new_tab",
         label: "New tab",
         shortcut: if cfg!(target_os = "macos") {
@@ -340,6 +345,7 @@ impl GravbayApp {
             ),
             ActiveModal::Update(draft) => Some(self.render_update_modal_view(p, draft, cx)),
             ActiveModal::Settings { tab } => Some(self.render_settings_modal_view(p, *tab, cx)),
+            ActiveModal::PoolManager(draft) => self.render_pool_modal_view(p, draft, cx),
             ActiveModal::Info(draft) => Some(self.render_info_modal_view(p, draft, cx)),
             ActiveModal::TextPrompt { kind } => {
                 let input = self.prompt_input.as_ref()?;

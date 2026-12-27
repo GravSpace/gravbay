@@ -32,6 +32,28 @@ jobs:
           fi
           echo "version=${CARGO_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "Resolved version: ${CARGO_VERSION}"
+      - name: Validate Google OAuth build secrets
+        env:
+          GRAVBAY_GOOGLE_CLIENT_ID: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_ID }}
+          GRAVBAY_GOOGLE_CLIENT_SECRET: ${{ secrets.GRAVBAY_GOOGLE_CLIENT_SECRET }}
+        run: |
+          if [ -z "${GRAVBAY_GOOGLE_CLIENT_ID}" ]; then
+            MSG="GRAVBAY_GOOGLE_CLIENT_ID is empty. Add it as a Repository secret (exact spelling, letter O not 0) or move it out of Environment secrets."
+            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              echo "::error::${MSG}"
+              exit 1
+            else
+              echo "::warning::${MSG}"
+            fi
+          else
+            case "${GRAVBAY_GOOGLE_CLIENT_ID}" in
+              *.apps.googleusercontent.com) ;;
+              *) echo "::warning::GRAVBAY_GOOGLE_CLIENT_ID does not end with .apps.googleusercontent.com" ;;
+            esac
+          fi
+          if [ -z "${GRAVBAY_GOOGLE_CLIENT_SECRET}" ]; then
+            echo "::warning::GRAVBAY_GOOGLE_CLIENT_SECRET is empty (optional for PKCE; required if Google Cloud marks the Desktop client confidential)."
+          fi
 
   build-macos:
     needs: version

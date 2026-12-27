@@ -13,6 +13,20 @@ use crate::state::modal::TestConnState;
 use crate::state::{ActiveModal, BookmarkDraft, Toast};
 use crate::theme::Palette;
 
+fn username_placeholder(kind: ProtocolKind) -> &'static str {
+    match kind {
+        ProtocolKind::GoogleDrive => "1234567890-xxx.apps.googleusercontent.com",
+        _ => "deploy",
+    }
+}
+
+fn base_path_placeholder(kind: ProtocolKind) -> &'static str {
+    match kind {
+        ProtocolKind::GoogleDrive => "gravbay",
+        _ => "/dav",
+    }
+}
+
 impl GravbayApp {
     pub(crate) fn open_bookmark_form(
         &mut self,
@@ -25,13 +39,13 @@ impl GravbayApp {
             group: create_input(w, cx, "Servers", &draft.group),
             host: create_input(w, cx, "example.com", &draft.host),
             port: create_input(w, cx, "22", &draft.port),
-            username: create_input(w, cx, "deploy", &draft.username),
+            username: create_input(w, cx, username_placeholder(draft.protocol), &draft.username),
             key_path: create_input(w, cx, "~/.ssh/id_ed25519", &draft.key_path),
             password: create_input(w, cx, "Stored in OS keychain", ""),
             bucket: create_input(w, cx, "my-bucket", &draft.bucket),
             region: create_input(w, cx, "us-east-1", &draft.region),
             endpoint: create_input(w, cx, "http://127.0.0.1:9000", &draft.endpoint),
-            base_path: create_input(w, cx, "/dav", &draft.base_path),
+            base_path: create_input(w, cx, base_path_placeholder(draft.protocol), &draft.base_path),
             api_id: create_input(w, cx, "1234567", &draft.api_id),
             chat_id: create_input(w, cx, "Auto (Gravbay Drive)", &draft.chat_id),
             enc_passphrase: create_input(
@@ -188,8 +202,14 @@ impl GravbayApp {
                             d.port = port.clone();
                             d.test_state = TestConnState::Idle;
                         }
-                        if let Some(inputs) = &this.bm_inputs {
+                        if let Some(inputs) = this.bm_inputs.as_mut() {
+                            let cur_user = inputs.username.read(cx).value().to_string();
+                            let cur_path = inputs.base_path.read(cx).value().to_string();
                             inputs.port.update(cx, |s, cx| s.set_value(port, w, cx));
+                            inputs.username =
+                                create_input(w, cx, username_placeholder(kind), &cur_user);
+                            inputs.base_path =
+                                create_input(w, cx, base_path_placeholder(kind), &cur_path);
                         }
                         cx.notify();
                     }),

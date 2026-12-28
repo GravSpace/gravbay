@@ -18,6 +18,7 @@ pub mod chmod_modal;
 pub mod chrome_ui;
 pub mod conflict_modal;
 pub mod copy_to_modal;
+pub mod dialog_tabs;
 pub mod file_list;
 pub mod file_list_helpers;
 pub mod folder_picker;

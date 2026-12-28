@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    div, px, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled,
+    div, px, AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gravbay_core::{Bookmark, ProtocolKind};
 
@@ -38,7 +38,8 @@ pub(crate) fn kpi_card(
 ) -> impl IntoElement {
     let mut card = div()
         .id(id)
-        .w(px(210.0))
+        .flex_1()
+        .min_w(px(180.0))
         .p(px(16.0))
         .flex()
         .flex_col()
@@ -112,7 +113,8 @@ pub(crate) fn server_card(
     };
 
     div()
-        .w(px(292.0))
+        .w_full()
+        .min_w(px(0.0))
         .p(px(14.0))
         .flex()
         .flex_col()
@@ -301,4 +303,89 @@ pub(crate) fn protocol_breakdown(bookmarks: &[Bookmark]) -> String {
         parts.push(format!("{local} Local"));
     }
     parts.join(" · ")
+}
+
+const SIDEBAR_WIDTH: f32 = 232.0;
+const DASHBOARD_PAD_X: f32 = 56.0;
+
+pub(crate) fn compute_grid_cols(pane_w: f32, min_col_w: f32, gap: f32, max_cols: usize) -> usize {
+    if max_cols <= 1 || min_col_w <= 0.0 {
+        return 1;
+    }
+    let raw = ((pane_w.max(0.0) + gap) / (min_col_w + gap)).floor() as usize;
+    raw.clamp(1, max_cols)
+}
+
+#[derive(IntoElement)]
+pub(crate) struct ResponsiveCardGrid {
+    items: Vec<AnyElement>,
+    min_col_w: f32,
+    gap: f32,
+    max_cols: usize,
+    sidebar_open: bool,
+}
+
+impl ResponsiveCardGrid {
+    pub(crate) fn new(
+        items: Vec<AnyElement>,
+        min_col_w: f32,
+        gap: f32,
+        max_cols: usize,
+        sidebar_open: bool,
+    ) -> Self {
+        Self {
+            items,
+            min_col_w,
+            gap,
+            max_cols,
+            sidebar_open,
+        }
+    }
+}
+
+impl RenderOnce for ResponsiveCardGrid {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let view_w = f32::from(window.viewport_size().width);
+        let sidebar_w = if self.sidebar_open {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
+        let pane_w = (view_w - sidebar_w - DASHBOARD_PAD_X).max(0.0);
+        let cols = compute_grid_cols(pane_w, self.min_col_w, self.gap, self.max_cols);
+
+        let mut grid = div().w_full().flex().flex_col().gap(px(self.gap));
+        let mut iter = self.items.into_iter();
+        loop {
+            let mut row = div().w_full().flex().gap(px(self.gap));
+            let mut count = 0;
+            for item in iter.by_ref().take(cols) {
+                row = row.child(div().flex_1().min_w(px(0.0)).child(item));
+                count += 1;
+            }
+            if count == 0 {
+                break;
+            }
+            for _ in count..cols {
+                row = row.child(div().flex_1().min_w(px(0.0)));
+            }
+            grid = grid.child(row);
+        }
+        grid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_grid_cols;
+
+    #[test]
+    fn compute_grid_cols_scales_and_clamps() {
+        assert_eq!(compute_grid_cols(260.0, 272.0, 12.0, 5), 1);
+        assert_eq!(compute_grid_cols(600.0, 272.0, 12.0, 5), 2);
+        assert_eq!(compute_grid_cols(900.0, 272.0, 12.0, 5), 3);
+        assert_eq!(compute_grid_cols(1224.0, 272.0, 12.0, 5), 4);
+        assert_eq!(compute_grid_cols(1600.0, 272.0, 12.0, 5), 5);
+        assert_eq!(compute_grid_cols(2560.0, 272.0, 12.0, 5), 5);
+    }
 }

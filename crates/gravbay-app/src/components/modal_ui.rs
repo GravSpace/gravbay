@@ -4,8 +4,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
-    div, px, rgba, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled,
+    div, px, rgba, AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use crate::components::UiCallback;
@@ -68,6 +68,20 @@ pub fn modal_shell_svg_tinted(
     )
 }
 
+const MODAL_BACKDROP_PAD: f32 = 24.0;
+const MODAL_CHROME_H: f32 = 180.0;
+
+#[derive(IntoElement)]
+struct ModalShell {
+    p: Palette,
+    header: ModalHeader,
+    custom_svg: Option<&'static str>,
+    icon_bg: Option<gpui_kit::Rgba>,
+    on_close: Option<UiCallback>,
+    body: AnyElement,
+    footer: AnyElement,
+}
+
 fn modal_shell_inner(
     p: Palette,
     header: ModalHeader,
@@ -77,7 +91,33 @@ fn modal_shell_inner(
     body: impl IntoElement,
     footer: impl IntoElement,
 ) -> impl IntoElement {
-    let close_btn = on_close.map(|cb| {
+    ModalShell {
+        p,
+        header,
+        custom_svg,
+        icon_bg,
+        on_close,
+        body: body.into_any_element(),
+        footer: footer.into_any_element(),
+    }
+}
+
+impl RenderOnce for ModalShell {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let ModalShell {
+            p,
+            header,
+            custom_svg,
+            icon_bg,
+            on_close,
+            body,
+            footer,
+        } = self;
+        let view_h = f32::from(window.viewport_size().height);
+        let card_max_h = (view_h - MODAL_BACKDROP_PAD * 2.0).max(200.0);
+        let body_max_h = (card_max_h - MODAL_CHROME_H).max(120.0);
+
+        let close_btn = on_close.map(|cb| {
         div()
             .id("modal-close-x")
             .w(px(28.0))
@@ -153,17 +193,18 @@ fn modal_shell_inner(
     }
 
     let body_scroll = div()
-        .id(SharedString::from(format!("modal-body-{}", header.anim_id)))
-        .size_full()
+        .w_full()
+        .max_h(px(body_max_h))
         .px(px(20.0))
         .py(px(2.0))
         .overflow_y_scrollbar()
+        .id(SharedString::from(format!("modal-body-{}", header.anim_id)))
         .child(body);
 
     let card = div()
         .w(px(header.width))
         .max_w_full()
-        .max_h_full()
+        .max_h(px(card_max_h))
         .py(px(18.0))
         .flex()
         .flex_col()
@@ -183,7 +224,7 @@ fn modal_shell_inner(
         )
         .child(
             div()
-                .flex_shrink(1.0)
+                .flex_1()
                 .min_h(px(0.0))
                 .w_full()
                 .overflow_hidden()
@@ -210,7 +251,7 @@ fn modal_shell_inner(
     let backdrop = div()
         .absolute()
         .inset_0()
-        .p(px(24.0))
+        .p(px(MODAL_BACKDROP_PAD))
         .overflow_hidden()
         .occlude()
         .flex()
@@ -229,6 +270,7 @@ fn modal_shell_inner(
         140,
         header.reduce_motion,
     )
+    }
 }
 
 /// Consistent dialog action button (32 px height, cohesive dark/light hierarchy).
@@ -275,31 +317,9 @@ pub fn dialog_btn(
         .child(label)
 }
 
-/// Recessed monochrome input field matching Gravbay's obsidian/porcelain system.
+/// Monochrome input field matching Gravbay's obsidian/porcelain system.
 pub fn field_row(p: Palette, title: &'static str, state: &Entity<InputState>) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .child(label_text(p, title))
-        .child(
-            div()
-                .h(px(34.0))
-                .px(px(2.0))
-                .flex()
-                .items_center()
-                .rounded(px(12.0))
-                .bg(p.bg_input)
-                .border_1()
-                .border_color(p.border)
-                .child(
-                    Input::new(state)
-                        .appearance(false)
-                        .bordered(false)
-                        .focus_bordered(false)
-                        .h_full(),
-                ),
-        )
+    input_field_row(p, title, state, false)
 }
 
 /// Password/secret field with built-in reveal toggle.
@@ -308,6 +328,23 @@ pub fn password_field_row(
     title: &'static str,
     state: &Entity<InputState>,
 ) -> impl IntoElement {
+    input_field_row(p, title, state, true)
+}
+
+fn input_field_row(
+    p: Palette,
+    title: &'static str,
+    state: &Entity<InputState>,
+    mask_toggle: bool,
+) -> impl IntoElement {
+    let mut input = Input::new(state)
+        .appearance(false)
+        .bordered(false)
+        .focus_bordered(false)
+        .h_full();
+    if mask_toggle {
+        input = input.mask_toggle();
+    }
     div()
         .flex()
         .flex_col()
@@ -323,14 +360,7 @@ pub fn password_field_row(
                 .bg(p.bg_input)
                 .border_1()
                 .border_color(p.border)
-                .child(
-                    Input::new(state)
-                        .appearance(false)
-                        .bordered(false)
-                        .focus_bordered(false)
-                        .mask_toggle()
-                        .h_full(),
-                ),
+                .child(input),
         )
 }
 

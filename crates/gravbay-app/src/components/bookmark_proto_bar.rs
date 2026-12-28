@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, px, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled,
+    div, px, rgba, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled,
 };
 use gravbay_core::ProtocolKind;
 
-use crate::components::modal_ui::{label_text, segmented_item, segmented_track};
+use crate::components::modal_ui::label_text;
 use crate::components::ArgCallback;
 use crate::theme::Palette;
 
@@ -234,42 +234,93 @@ fn proto_label(kind: ProtocolKind) -> &'static str {
     }
 }
 
-/// Render the balanced 4 × 2 protocol selector.
+fn proto_cell(
+    p: Palette,
+    kind: ProtocolKind,
+    active: bool,
+    on_click: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let transparent = rgba(0x00000000);
+    div()
+        .id(proto_btn_id(kind))
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(30.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(9.0))
+        .border_1()
+        .border_color(if active {
+            p.border_pill_active
+        } else {
+            transparent
+        })
+        .bg(if active {
+            p.secondary_container
+        } else {
+            transparent
+        })
+        .text_size(px(12.0))
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(if active {
+            p.on_secondary_container
+        } else {
+            p.text_secondary
+        })
+        .hover(move |s| {
+            if active {
+                s
+            } else {
+                s.bg(p.bg_hover).text_color(p.text_primary)
+            }
+        })
+        .cursor_pointer()
+        .on_click(move |_, w, cx| on_click(w, cx))
+        .child(div().truncate().child(proto_label(kind)))
+}
+
+/// Render the balanced 4 × 2 protocol selector inside one unified tonal container.
 pub fn render_protocol_selector(
     p: Palette,
     active: ProtocolKind,
     on_protocol: ArgCallback<ProtocolKind>,
 ) -> impl IntoElement {
     let cb = Rc::new(on_protocol);
-    let mut row1 = div().w_full().flex().items_center().gap(px(2.0));
-    for kind in PRIMARY_PROTOCOLS {
-        let cb_c = cb.clone();
-        row1 = row1.child(segmented_item(
-            p,
-            proto_btn_id(kind),
-            proto_label(kind),
-            active == kind,
-            move |w, cx| cb_c(kind, w, cx),
-        ));
-    }
-    let mut row2 = div().w_full().flex().items_center().gap(px(2.0));
-    for kind in SECONDARY_PROTOCOLS {
-        let cb_c = cb.clone();
-        row2 = row2.child(segmented_item(
-            p,
-            proto_btn_id(kind),
-            proto_label(kind),
-            active == kind,
-            move |w, cx| cb_c(kind, w, cx),
-        ));
-    }
+    let build_row = |kinds: [ProtocolKind; 4]| {
+        let mut row = div().w_full().flex().items_center().gap(px(3.0));
+        for kind in kinds {
+            let cb_c = cb.clone();
+            row = row.child(proto_cell(p, kind, active == kind, move |w, cx| {
+                cb_c(kind, w, cx)
+            }));
+        }
+        row
+    };
     div()
         .flex()
         .flex_col()
         .gap(px(5.0))
         .child(label_text(p, "Protocol"))
-        .child(segmented_track(p, row1))
-        .child(segmented_track(p, row2))
+        .child(
+            div()
+                .w_full()
+                .p(px(3.0))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .rounded(px(12.0))
+                .bg(p.bg_input)
+                .border_1()
+                .border_color(p.border_subtle)
+                .child(build_row(PRIMARY_PROTOCOLS))
+                .child(build_row(SECONDARY_PROTOCOLS)),
+        )
 }
 
 /// Render quiet one-click preset chips for S3-compatible or WebDAV providers.

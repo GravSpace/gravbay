@@ -5,14 +5,14 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    div, img, px, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage,
+    div, img, px, AnyElement, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
 };
 use gravbay_core::{Bookmark, StoragePool};
 
 use crate::components::chrome_ui::{connected_badge, disconnected_badge};
 use crate::components::home_dashboard_cards::{
-    kpi_card, protocol_breakdown, section_label, server_card,
+    kpi_card, protocol_breakdown, section_label, server_card, ResponsiveCardGrid,
 };
 use crate::components::home_dashboard_pools::render_home_pools_section;
 use crate::components::{ArgCallback, UiCallback};
@@ -29,6 +29,7 @@ pub struct DashboardStats<'a> {
     pub conn_states: &'a HashMap<String, BookmarkConnState>,
     pub active_transfers: usize,
     pub queued_transfers: usize,
+    pub sidebar_open: bool,
 }
 
 /// Actions emitted by Home dashboard quick buttons and server cards.
@@ -229,7 +230,6 @@ pub fn render_home_dashboard(
 
     let mut content = div()
         .w_full()
-        .max_w(px(960.0))
         .flex()
         .flex_col()
         .gap(px(22.0))
@@ -237,7 +237,7 @@ pub fn render_home_dashboard(
         .child(kpis);
 
     if !open_sessions.is_empty() {
-        let mut session_grid = div().flex().flex_wrap().gap(px(10.0));
+        let mut session_cards: Vec<AnyElement> = Vec::with_capacity(open_sessions.len());
         for tab in open_sessions {
             let Some(bm) = &tab.bookmark else {
                 continue;
@@ -252,10 +252,11 @@ pub fn render_home_dashboard(
             };
             let tab_id = tab.id;
             let cb_sw = cb.clone();
-            session_grid = session_grid.child(
+            session_cards.push(
                 div()
                     .id(SharedString::from(format!("dash-sess-{tab_id}")))
-                    .w(px(280.0))
+                    .w_full()
+                    .min_w(px(0.0))
                     .p(px(14.0))
                     .flex()
                     .flex_col()
@@ -305,12 +306,19 @@ pub fn render_home_dashboard(
                             .text_color(p.text_muted)
                             .truncate()
                             .child(format!("Path: {}", tab.browser.current_path)),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
         content = content
             .child(section_label(p, "Active sessions"))
-            .child(session_grid);
+            .child(ResponsiveCardGrid::new(
+                session_cards,
+                260.0,
+                10.0,
+                5,
+                stats.sidebar_open,
+            ));
     }
 
     content = content
@@ -318,6 +326,7 @@ pub fn render_home_dashboard(
             p,
             stats.pools,
             stats.pool_group_encrypted,
+            stats.sidebar_open,
             cb.clone(),
         ))
         .child(section_label(p, "Server connections"));
@@ -358,16 +367,22 @@ pub fn render_home_dashboard(
                 )),
         );
     } else {
-        let mut grid = div().flex().flex_wrap().gap(px(12.0));
+        let mut server_cards: Vec<AnyElement> = Vec::with_capacity(stats.bookmarks.len());
         for bm in stats.bookmarks {
             let conn_state = stats
                 .conn_states
                 .get(&bm.id)
                 .copied()
                 .unwrap_or(BookmarkConnState::Idle);
-            grid = grid.child(server_card(p, bm, conn_state, cb.clone()));
+            server_cards.push(server_card(p, bm, conn_state, cb.clone()).into_any_element());
         }
-        content = content.child(grid);
+        content = content.child(ResponsiveCardGrid::new(
+            server_cards,
+            272.0,
+            12.0,
+            5,
+            stats.sidebar_open,
+        ));
     }
 
     div()

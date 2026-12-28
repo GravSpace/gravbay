@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use gravbay_core::config::{AppConfig, ConflictRule, RowDensity, ThemeMode};
 
+use crate::components::dialog_tabs::{dialog_tab_bar, DialogTabItem};
 use crate::components::modal_ui::{dialog_btn, modal_shell, ModalHeader};
 use crate::components::settings_security::render_security_tab;
 use crate::components::transfer_filter::BANDWIDTH_PRESETS;
@@ -104,49 +105,24 @@ fn render_tab_bar(
     active: SettingsTab,
     cb: Rc<SettingsModalCallbacks>,
 ) -> impl IntoElement {
-    let mut row = div()
-        .p(px(3.0))
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .rounded(px(999.0))
-        .bg(p.bg_input)
-        .border_1()
-        .border_color(p.border_subtle);
-    for (t, label, id) in [
-        (SettingsTab::General, "General", "set-tab-general"),
-        (SettingsTab::Transfers, "Transfers", "set-tab-transfers"),
-        (SettingsTab::Security, "Security", "set-tab-security"),
-    ] {
-        let selected = active == t;
+    let tabs = [
+        (SettingsTab::General, "General", IconName::SlidersHorizontal, "set-tab-general"),
+        (SettingsTab::Transfers, "Transfers", IconName::ArrowUpDown, "set-tab-transfers"),
+        (SettingsTab::Security, "Security", IconName::Shield, "set-tab-security"),
+    ]
+    .into_iter()
+    .map(|(t, label, glyph, id)| {
         let cb_t = cb.clone();
-        row = row.child(
-            div()
-                .id(id)
-                .flex_1()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(999.0))
-                .bg(if selected { p.bg_selected } else { p.bg_input })
-                .text_size(px(12.0))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if selected {
-                    p.text_primary
-                } else {
-                    p.text_secondary
-                })
-                .cursor_pointer()
-                .on_click(move |_, w, cx| (cb_t.on_select_tab)(t, w, cx))
-                .child(label),
-        );
-    }
-    row
+        DialogTabItem {
+            id,
+            label,
+            glyph,
+            active: active == t,
+            on_click: Box::new(move |w, cx| (cb_t.on_select_tab)(t, w, cx)),
+        }
+    })
+    .collect();
+    dialog_tab_bar(p, tabs)
 }
 
 fn render_general_tab(

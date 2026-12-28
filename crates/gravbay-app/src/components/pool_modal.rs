@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use gravbay_core::{PoolEncryptionSettings, RoutingPolicy};
 
+use crate::components::dialog_tabs::{dialog_tab_bar, DialogTabItem};
 use crate::components::modal_ui::{dialog_btn, modal_shell, ModalHeader};
 use crate::components::pool_quota_section::render_pool_quota_tab;
 use crate::components::settings_modal::{pill, setting_row};
@@ -138,40 +139,24 @@ pub fn render_pool_modal(
 }
 
 fn render_tabs(p: Palette, active: PoolModalTab, cb: Rc<PoolModalCallbacks>) -> impl IntoElement {
-    let mut bar = div()
-        .p(px(3.0))
-        .flex()
-        .gap(px(4.0))
-        .rounded(px(999.0))
-        .bg(p.bg_input)
-        .border_1()
-        .border_color(p.border_subtle);
-    for (tab, label, id) in [
-        (PoolModalTab::Members, "Members & Routing", "pool-tab-members"),
-        (PoolModalTab::Quota, "Quota Tracker", "pool-tab-quota"),
-        (PoolModalTab::Encryption, "Group Encryption", "pool-tab-enc"),
-    ] {
-        let selected = active == tab;
+    let tabs = [
+        (PoolModalTab::Members, "Members & Routing", IconName::Server, "pool-tab-members"),
+        (PoolModalTab::Quota, "Quota Tracker", IconName::HardDrive, "pool-tab-quota"),
+        (PoolModalTab::Encryption, "Group Encryption", IconName::Lock, "pool-tab-enc"),
+    ]
+    .into_iter()
+    .map(|(tab, label, glyph, id)| {
         let cb_t = cb.clone();
-        bar = bar.child(
-            div()
-                .id(id)
-                .flex_1()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(999.0))
-                .bg(if selected { p.bg_selected } else { p.bg_input })
-                .text_size(px(11.5))
-                .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(if selected { p.text_primary } else { p.text_secondary })
-                .cursor_pointer()
-                .on_click(move |_, w, cx| (cb_t.on_select_tab)(tab, w, cx))
-                .child(label),
-        );
-    }
-    bar
+        DialogTabItem {
+            id,
+            label,
+            glyph,
+            active: active == tab,
+            on_click: Box::new(move |w, cx| (cb_t.on_select_tab)(tab, w, cx)),
+        }
+    })
+    .collect();
+    dialog_tab_bar(p, tabs)
 }
 
 fn render_members_tab(

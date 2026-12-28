@@ -27,6 +27,7 @@ impl GravbayApp {
                 conn_states: &conn_states,
                 active_transfers: self.transfer_snapshot.summary.active_count,
                 queued_transfers: self.transfer_snapshot.summary.queued_count,
+                sidebar_open: self.sidebar_open,
             },
             DashboardCallbacks {
                 on_new_bookmark: on_view(cx, |this, w, cx| {

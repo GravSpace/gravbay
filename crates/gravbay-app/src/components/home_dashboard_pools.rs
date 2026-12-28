@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    div, px, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    div, px, AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled,
 };
 use gravbay_core::StoragePool;
 
 use crate::components::home_dashboard::DashboardCallbacks;
-use crate::components::home_dashboard_cards::section_label;
+use crate::components::home_dashboard_cards::{section_label, ResponsiveCardGrid};
 use crate::icons::icon;
 use crate::theme::Palette;
 
@@ -19,6 +19,7 @@ pub(crate) fn render_home_pools_section(
     p: Palette,
     pools: &[StoragePool],
     group_encrypted: bool,
+    sidebar_open: bool,
     cb: Rc<DashboardCallbacks>,
 ) -> impl IntoElement {
     let cb_new = cb.clone();
@@ -128,11 +129,11 @@ pub(crate) fn render_home_pools_section(
             )
             .into_any_element()
     } else {
-        let mut grid = div().flex().flex_wrap().gap(px(12.0));
-        for pool in pools {
-            grid = grid.child(pool_card(p, pool, group_encrypted, cb.clone()));
-        }
-        grid.into_any_element()
+        let pool_cards: Vec<AnyElement> = pools
+            .iter()
+            .map(|pool| pool_card(p, pool, group_encrypted, cb.clone()).into_any_element())
+            .collect();
+        ResponsiveCardGrid::new(pool_cards, 260.0, 12.0, 5, sidebar_open).into_any_element()
     };
 
     div().flex().flex_col().gap(px(10.0)).child(header).child(body)
@@ -157,7 +158,8 @@ fn pool_card(
 
     div()
         .id(SharedString::from(format!("dash-pool-{}", pool.id)))
-        .w(px(280.0))
+        .w_full()
+        .min_w(px(0.0))
         .p(px(14.0))
         .flex()
         .flex_col()

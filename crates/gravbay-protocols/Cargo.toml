@@ -16,7 +16,7 @@ sftp = ["dep:russh", "dep:russh-sftp"]
 ftp = ["dep:suppaftp", "dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
 webdav = ["dep:base64", "dep:reqwest", "dep:quick-xml", "dep:futures-util"]
 s3 = ["dep:aws-sdk-s3", "dep:aws-credential-types"]
-telegram = ["crypto", "dep:grammers-client", "dep:grammers-mtsender", "dep:grammers-session", "dep:grammers-tl-types", "dep:serde", "dep:serde_json", "dep:directories", "dep:flate2", "dep:rusqlite"]
+telegram = ["crypto", "dep:grammers-client", "dep:grammers-mtsender", "dep:grammers-session", "dep:grammers-tl-types", "dep:serde", "dep:serde_json", "dep:directories", "dep:flate2", "dep:rusqlite", "dep:sha2"]
 googledrive = ["dep:base64", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:sha2", "dep:getrandom"]
 pool = ["crypto", "dep:rusqlite", "dep:serde", "dep:serde_json", "dep:directories", "dep:getrandom"]
 

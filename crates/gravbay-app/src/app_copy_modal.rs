@@ -46,7 +46,7 @@ impl GravbayApp {
                 label,
                 protocol_name: fs.protocol_name(),
                 path_text: current,
-                selected: true,
+                selected: !crate::app_tabs::tab_is_read_only(t),
             });
             next_id += 1;
         }

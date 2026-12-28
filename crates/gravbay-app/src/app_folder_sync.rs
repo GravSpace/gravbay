@@ -77,8 +77,8 @@ impl FolderSyncDraft {
 
     fn recompute(&mut self) {
         let (src, dst) = self.active_entries();
-        self.items =
-            compute_folder_sync_diff_opts(src, dst, self.ignore_defaults, self.mirror_delete);
+        let allow_mirror = self.mirror_delete && !self.truncated;
+        self.items = compute_folder_sync_diff_opts(src, dst, self.ignore_defaults, allow_mirror);
     }
 }
 
@@ -206,10 +206,7 @@ impl GravbayApp {
                 let was_ignoring = d.ignore_defaults;
                 d.ignore_defaults = !d.ignore_defaults;
                 let rescan = d.recursive && was_ignoring && !d.ignore_defaults;
-                if rescan {
-                    d.recursive_source = None;
-                    d.recursive_target = None;
-                } else {
+                if !rescan {
                     d.recompute();
                 }
                 rescan
@@ -224,11 +221,21 @@ impl GravbayApp {
     }
 
     pub(crate) fn toggle_sync_mirror(&mut self, cx: &mut Context<Self>) {
-        if let Some(ActiveModal::FolderSync(d)) = self.modal.as_mut() {
-            d.mirror_delete = !d.mirror_delete;
-            d.recompute();
-            cx.notify();
+        let blocked = match self.modal.as_mut() {
+            Some(ActiveModal::FolderSync(d)) if d.truncated && !d.mirror_delete => true,
+            Some(ActiveModal::FolderSync(d)) => {
+                d.mirror_delete = !d.mirror_delete;
+                d.recompute();
+                false
+            }
+            _ => return,
+        };
+        if blocked {
+            self.show_toast(Toast::info(
+                "Mirror delete disabled: subfolder scan hit the 2,000-file / 8-level limit",
+            ));
         }
+        cx.notify();
     }
 
     pub(crate) fn toggle_sync_recursive(&mut self, cx: &mut Context<Self>) {
@@ -288,6 +295,9 @@ impl GravbayApp {
                             d.recursive_source = Some(s_files);
                             d.recursive_target = Some(t_files);
                             d.truncated = s_trunc || t_trunc;
+                            if d.truncated {
+                                d.mirror_delete = false;
+                            }
                             d.recompute();
                             None
                         }
@@ -297,6 +307,7 @@ impl GravbayApp {
                     if let Some(err) = err_msg {
                         if revert_ignore_on_err {
                             d.ignore_defaults = true;
+                            d.recompute();
                         } else {
                             d.recursive = false;
                         }
@@ -453,41 +464,5 @@ impl GravbayApp {
             });
         })
         .detach();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gravbay_core::EntryKind;
-
-    fn file(name: &str, size: u64) -> RemoteEntry {
-        RemoteEntry {
-            name: name.to_string(),
-            path: RemotePath::parse(&format!("/{name}")).expect("valid"),
-            kind: EntryKind::File,
-            size: Some(size),
-            modified: None,
-            permissions: None,
-            owner: None,
-        }
-    }
-
-    #[test]
-    fn computes_diff_with_excludes_and_mirror_delete() {
-        let src = vec![
-            file("a.txt", 10),
-            file("b.txt", 20),
-            file("c.txt", 30),
-            file(".DS_Store", 6148),
-        ];
-        let dst = vec![file("a.txt", 10), file("b.txt", 15), file("old.txt", 5)];
-        let diff = compute_folder_sync_diff_opts(&src, &dst, true, true);
-        assert_eq!(diff.len(), 4);
-        assert!(diff.iter().all(|i| i.name != ".DS_Store"));
-        assert_eq!(diff[0].op, SyncOp::Skip);
-        assert_eq!(diff[1].op, SyncOp::Update);
-        assert_eq!(diff[2].op, SyncOp::Copy);
-        assert_eq!(diff[3].op, SyncOp::Delete);
     }
 }

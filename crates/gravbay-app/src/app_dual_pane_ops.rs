@@ -4,7 +4,6 @@ use gpui_kit::Context;
 use gravbay_core::RemotePath;
 
 use crate::app::GravbayApp;
-use crate::app_ops::spawn_list_dir;
 use crate::state::Toast;
 
 impl GravbayApp {
@@ -241,14 +240,21 @@ impl GravbayApp {
         cx.spawn(async move |this, cx| {
             let p_req = path.clone();
             let res = rt.spawn(async move { fs.list(&p_req).await }).await;
-            let _ = this.update(cx, |app, cx| {
-                if let (Ok(Ok(entries)), Some(tab)) = (res, app.tabs.by_id_mut(target_id)) {
-                    tab.browser.set_folder(path, entries, true);
-                    app.dual_pane_limit = 500;
+            let _ = this.update(cx, |app, cx| match res {
+                Ok(Ok(entries)) => {
+                    if let Some(tab) = app.tabs.by_id_mut(target_id) {
+                        tab.browser.set_folder(path, entries, true);
+                        app.dual_pane_limit = 500;
+                        cx.notify();
+                    }
+                }
+                Ok(Err(err)) => {
+                    app.show_toast(Toast::error(format!("Right pane: {err}")));
                     cx.notify();
-                } else {
-                    let cur = app.tabs.active().browser.current_path.clone();
-                    spawn_list_dir(app, cur, false, cx);
+                }
+                Err(err) => {
+                    app.show_toast(Toast::error(format!("Right pane: {err}")));
+                    cx.notify();
                 }
             });
         })

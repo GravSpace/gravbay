@@ -54,7 +54,7 @@ pub(crate) fn build_pane_menu(
             "New folder",
             None,
             false,
-            !(connected && supports_rename),
+            !(connected && supports_write && supports_rename),
             move |_, w, cx| {
                 let _ = v_new.update(cx, |app, cx| {
                     app.open_prompt(

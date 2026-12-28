@@ -32,6 +32,8 @@ pub struct BookmarkDraft {
     pub api_id: String,
     pub tg_target: gravbay_core::TelegramTarget,
     pub chat_id: String,
+    pub tg_format: gravbay_core::TelegramFormat,
+    pub tg_db_path: String,
     pub encrypt_files: bool,
     pub use_topics: bool,
     pub enc_passphrase: String,
@@ -70,6 +72,8 @@ impl BookmarkDraft {
             api_id: String::new(),
             tg_target: gravbay_core::TelegramTarget::Channel,
             chat_id: String::new(),
+            tg_format: gravbay_core::TelegramFormat::Gravbay,
+            tg_db_path: String::new(),
             encrypt_files: false,
             use_topics: false,
             enc_passphrase: String::new(),
@@ -138,6 +142,7 @@ impl BookmarkDraft {
                     chat_id,
                     encrypt_files,
                     use_topics,
+                    ..
                 } => (
                     "telegram",
                     String::new(),
@@ -163,6 +168,20 @@ impl BookmarkDraft {
                     false,
                 ),
             };
+        let (tg_format, tg_db_path) = match &bm.auth {
+            AuthMethod::Telegram {
+                format,
+                gravspace_db_path,
+                ..
+            } => (
+                *format,
+                gravspace_db_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ),
+            _ => (gravbay_core::TelegramFormat::Gravbay, String::new()),
+        };
         let gd_full_access = matches!(
             bm.auth,
             AuthMethod::GoogleDrive {
@@ -206,6 +225,8 @@ impl BookmarkDraft {
             api_id,
             tg_target,
             chat_id,
+            tg_format,
+            tg_db_path,
             encrypt_files: encrypt_files || bm.encrypt_files,
             use_topics,
             enc_passphrase: String::new(),
@@ -308,11 +329,18 @@ impl BookmarkDraft {
                         .map_err(|_| "Channel ID must be a numeric ID or blank.".to_string())?,
                 )
             };
-            if self.encrypt_files && self.id.is_none() && self.enc_passphrase.is_empty() {
+            if self.encrypt_files
+                && self.tg_format == gravbay_core::TelegramFormat::Gravbay
+                && self.id.is_none()
+                && self.enc_passphrase.is_empty()
+            {
                 return Err(
                     "Encryption passphrase is required when encryption is enabled.".to_string(),
                 );
             }
+            let gravspace_db_path = (self.tg_format == gravbay_core::TelegramFormat::Gravspace
+                && !self.tg_db_path.trim().is_empty())
+            .then(|| std::path::PathBuf::from(self.tg_db_path.trim()));
             AuthMethod::Telegram {
                 api_id,
                 target: self.tg_target,
@@ -320,6 +348,8 @@ impl BookmarkDraft {
                 encrypt_files: self.encrypt_files,
                 use_topics: self.tg_target == gravbay_core::TelegramTarget::Supergroup
                     && self.use_topics,
+                format: self.tg_format,
+                gravspace_db_path,
             }
         } else if is_gd {
             let root = self.base_path.trim();

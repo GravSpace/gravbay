@@ -160,8 +160,12 @@ pub fn render_folder_sync_modal(
         .child(checkbox_card(
             p,
             "sync-mirror",
-            "Mirror mode: delete destination-only files",
-            draft.mirror_delete,
+            if draft.truncated {
+                "Mirror mode disabled (scan limit reached)"
+            } else {
+                "Mirror mode: delete destination-only files"
+            },
+            draft.mirror_delete && !draft.truncated,
             cb.on_toggle_mirror,
         ))
         .child(checkbox_card(

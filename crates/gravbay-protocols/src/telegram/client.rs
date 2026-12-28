@@ -11,12 +11,14 @@ use grammers_session::types::PeerRef;
 use gravbay_core::{
     AuthMethod, Bookmark, CoreError, CoreResult, FsCapabilities, MemberRole, MultipartResumeState,
     Permissions, RemoteAccessSnapshot, RemoteAccessSummary, RemoteEntry, RemoteFs,
-    RemoteInviteLink, RemotePath, RemoteReader, RemoteWriter, SecretString,
+    RemoteInviteLink, RemotePath, RemoteReader, RemoteWriter, SecretString, TelegramFormat,
 };
 use tokio::sync::Mutex;
 
 use super::auth::{map_inv_err, session_file_path, RunningClient};
 use super::caption_recovery::rebuild_index_from_history;
+use super::gravspace_db::GravspaceCatalog;
+use super::gravspace_sync::{load_gravspace_state, scan_gravspace_incremental, GravspaceRawWriter};
 use super::index::{DriveFileMeta, DriveIndex, INBOX_DIR};
 use super::index_cache::index_db_path;
 use super::index_sql::save_topics;
@@ -48,6 +50,8 @@ pub struct TelegramClient {
     oplog_pending: Arc<AtomicUsize>,
     topics: Arc<Mutex<TopicMap>>,
     use_topics: bool,
+    format: TelegramFormat,
+    gravspace: Option<Arc<GravspaceCatalog>>,
     last_sync_at: Arc<Mutex<Instant>>,
     encryption_passphrase: Option<SecretString>,
     alive: Arc<AtomicBool>,
@@ -69,20 +73,18 @@ impl TelegramClient {
             chat_id,
             encrypt_files,
             use_topics,
+            format,
+            ref gravspace_db_path,
         } = bookmark.auth
         else {
-            return Err(CoreError::AuthFailed {
-                target: bookmark.name.clone(),
-                reason: "bookmark is missing Telegram api_id".to_string(),
-            });
+            return Err(CoreError::AuthFailed { target: bookmark.name.clone(), reason: "bookmark is missing Telegram api_id".to_string() });
         };
         if api_id <= 0 {
-            return Err(CoreError::AuthFailed {
-                target: bookmark.name.clone(),
-                reason: "Telegram API ID must be a positive integer".to_string(),
-            });
+            return Err(CoreError::AuthFailed { target: bookmark.name.clone(), reason: "Telegram API ID must be a positive integer".to_string() });
         }
-        let encryption_passphrase = if encrypt_files {
+        let encryption_passphrase = if format == TelegramFormat::Gravspace {
+            secret.filter(|s| !s.expose_secret().is_empty()).cloned()
+        } else if encrypt_files {
             let Some(pass) = secret.filter(|s| !s.expose_secret().is_empty()) else {
                 return Err(CoreError::AuthFailed {
                     target: bookmark.name.clone(),
@@ -94,64 +96,41 @@ impl TelegramClient {
             None
         };
         let running = RunningClient::start(api_id, session_file_path(&bookmark.id))?;
-        let authorized = running.client.is_authorized().await.map_err(|e| {
-            running.stop();
-            map_inv_err(e)
-        })?;
+        let authorized = running.client.is_authorized().await.map_err(|e| { running.stop(); map_inv_err(e) })?;
         if !authorized {
             running.stop();
-            return Err(CoreError::AuthRequired {
-                target: bookmark.name.clone(),
-                reason: "sign in with your Telegram phone number and OTP code".to_string(),
-            });
+            return Err(CoreError::AuthRequired { target: bookmark.name.clone(), reason: "sign in with your Telegram phone number and OTP code".to_string() });
         }
-
         let resolved = match resolve_target(&running.client, target, chat_id).await {
             Ok(r) => r,
-            Err(err) => {
-                running.stop();
-                return Err(err);
-            }
+            Err(err) => { running.stop(); return Err(err); }
         };
-        let topics_active =
-            use_topics && resolved.target_kind == TargetKind::Megagroup && resolved.is_forum;
+        let topics_active = format == TelegramFormat::Gravbay
+            && use_topics && resolved.target_kind == TargetKind::Megagroup && resolved.is_forum;
         let db_path = index_db_path(&bookmark.id);
-        let loaded = match load_and_sync_index(
-            &running.client,
-            resolved.peer,
-            resolved.role,
-            &resolved.target_key,
-            &db_path,
-            encryption_passphrase.as_ref(),
-            topics_active,
-        )
-        .await
-        {
-            Ok(l) => l,
-            Err(err) => {
-                running.stop();
-                return Err(err);
-            }
+        let (index, base_mid, oplog_pending, topics, gravspace) = if format == TelegramFormat::Gravspace {
+            let is_saved = resolved.target_kind == TargetKind::SavedMessages;
+            let cat = match load_gravspace_state(&running.client, resolved.peer, gravspace_db_path.as_deref(), chat_id, is_saved).await {
+                Ok(c) => c,
+                Err(err) => { running.stop(); return Err(err); }
+            };
+            let idx = cat.index.clone();
+            (idx, None, 0, TopicMap::default(), Some(Arc::new(cat)))
+        } else {
+            let loaded = match load_and_sync_index(&running.client, resolved.peer, resolved.role, &resolved.target_key, &db_path, encryption_passphrase.as_ref(), topics_active).await {
+                Ok(l) => l,
+                Err(err) => { running.stop(); return Err(err); }
+            };
+            (loaded.index, loaded.base_snapshot_msg_id, loaded.oplog_since_snapshot, loaded.topics, None)
         };
         let _ = running.session.persist();
-
         Ok(Self {
-            running,
-            peer: resolved.peer,
-            role: resolved.role,
-            target_kind: resolved.target_kind,
-            display_id: resolved.display_id,
-            self_user_id: resolved.self_user_id,
-            target_key: resolved.target_key,
-            db_path,
-            index: Arc::new(Mutex::new(loaded.index)),
-            manifest_msg_id: Arc::new(Mutex::new(loaded.base_snapshot_msg_id)),
-            oplog_pending: Arc::new(AtomicUsize::new(loaded.oplog_since_snapshot)),
-            topics: Arc::new(Mutex::new(loaded.topics)),
-            use_topics: topics_active,
-            last_sync_at: Arc::new(Mutex::new(Instant::now())),
-            encryption_passphrase,
-            alive: Arc::new(AtomicBool::new(true)),
+            running, peer: resolved.peer, role: resolved.role, target_kind: resolved.target_kind,
+            display_id: resolved.display_id, self_user_id: resolved.self_user_id, target_key: resolved.target_key,
+            db_path, index: Arc::new(Mutex::new(index)), manifest_msg_id: Arc::new(Mutex::new(base_mid)),
+            oplog_pending: Arc::new(AtomicUsize::new(oplog_pending)), topics: Arc::new(Mutex::new(topics)),
+            use_topics: topics_active, format, gravspace, last_sync_at: Arc::new(Mutex::new(Instant::now())),
+            encryption_passphrase, alive: Arc::new(AtomicBool::new(true)),
         })
     }
 
@@ -211,6 +190,12 @@ impl TelegramClient {
         }
         let cursor = self.index.lock().await.last_synced_msg_id;
         let mut idx = self.index.lock().await.clone();
+        if self.format == TelegramFormat::Gravspace {
+            if let Ok(next) = scan_gravspace_incremental(&self.running.client, self.peer, &mut idx, cursor).await {
+                if next > cursor { *self.index.lock().await = idx; }
+            }
+            return;
+        }
         let topics = self.topics.lock().await.clone();
         let Ok(report) = sync_incremental(
             &self.running.client,
@@ -256,7 +241,7 @@ impl RemoteFs for TelegramClient {
             supports_object_acl: false,
             supports_resume_download: true,
             supports_resume_upload: false,
-            supports_rename: self.role.can_manage_manifest(),
+            supports_rename: self.format == TelegramFormat::Gravbay && self.role.can_manage_manifest(),
             supports_write: self.role.can_write(),
         }
     }
@@ -281,6 +266,9 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn mkdir(&self, path: &RemotePath) -> CoreResult<()> {
+        if self.format == TelegramFormat::Gravspace {
+            return Err(CoreError::Unsupported { operation: "mkdir", protocol: "Telegram (Gravspace)" });
+        }
         if !self.role.can_manage_manifest() {
             return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
         }
@@ -292,6 +280,9 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> CoreResult<()> {
+        if self.format == TelegramFormat::Gravspace {
+            return Err(CoreError::Unsupported { operation: "rename", protocol: "Telegram (Gravspace)" });
+        }
         if !self.role.can_manage_manifest() {
             return Err(CoreError::PermissionDenied { path: from.as_str().to_string() });
         }
@@ -311,6 +302,9 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn remove(&self, path: &RemotePath, recursive: bool) -> CoreResult<()> {
+        if self.format == TelegramFormat::Gravspace {
+            return Err(CoreError::Unsupported { operation: "delete", protocol: "Telegram (Gravspace)" });
+        }
         if !self.role.can_write() {
             return Err(CoreError::PermissionDenied { path: path.as_str().to_string() });
         }
@@ -348,7 +342,7 @@ impl RemoteFs for TelegramClient {
     async fn read_chunk(&self, path: &RemotePath, offset: u64, len: usize) -> CoreResult<Vec<u8>> {
         let parts = self.index.lock().await.files.get(path.as_str()).map(|f| f.parts.clone())
             .ok_or_else(|| CoreError::NotFound { path: path.as_str().to_string() })?;
-        let mut reader = TelegramReader::open(self.running.client.clone(), self.peer, parts, offset, self.encryption_passphrase.clone());
+        let mut reader = TelegramReader::open(self.running.client.clone(), self.peer, parts, offset, self.encryption_passphrase.clone(), self.gravspace.clone());
         reader.read_next(len).await
     }
 
@@ -359,7 +353,7 @@ impl RemoteFs for TelegramClient {
     async fn open_read(&self, path: &RemotePath, offset: u64) -> CoreResult<Option<Box<dyn RemoteReader>>> {
         let parts = self.index.lock().await.files.get(path.as_str()).map(|f| f.parts.clone())
             .ok_or_else(|| CoreError::NotFound { path: path.as_str().to_string() })?;
-        Ok(Some(Box::new(TelegramReader::open(self.running.client.clone(), self.peer, parts, offset, self.encryption_passphrase.clone()))))
+        Ok(Some(Box::new(TelegramReader::open(self.running.client.clone(), self.peer, parts, offset, self.encryption_passphrase.clone(), self.gravspace.clone()))))
     }
 
     async fn open_write(&self, path: &RemotePath, offset: u64, truncate: bool) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
@@ -379,6 +373,9 @@ impl RemoteFs for TelegramClient {
         }
         if offset > 0 {
             return Err(CoreError::Unsupported { operation: "upload resume", protocol: "Telegram" });
+        }
+        if self.format == TelegramFormat::Gravspace {
+            return Ok(Some(Box::new(GravspaceRawWriter::new(self.running.client.clone(), self.peer, path.file_name().to_string(), Arc::clone(&self.index))?)));
         }
         let topic_id = if let Some(seg) = first_path_segment(path.as_str()) {
             self.ensure_topic_for_title(seg).await
@@ -449,6 +446,9 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn compact_index(&self) -> CoreResult<()> {
+        if self.format == TelegramFormat::Gravspace {
+            return Err(CoreError::Unsupported { operation: "compact index", protocol: "Telegram (Gravspace)" });
+        }
         if !self.role.can_manage_manifest() {
             return Err(CoreError::PermissionDenied { path: "/".to_string() });
         }
@@ -462,6 +462,9 @@ impl RemoteFs for TelegramClient {
     }
 
     async fn rebuild_index_from_captions(&self) -> CoreResult<()> {
+        if self.format == TelegramFormat::Gravspace {
+            return Err(CoreError::Unsupported { operation: "rebuild index", protocol: "Telegram (Gravspace)" });
+        }
         let topics = self.topics.lock().await.clone();
         let recovered = rebuild_index_from_history(&self.running.client, self.peer, self.encryption_passphrase.as_ref(), &topics).await?;
         *self.index.lock().await = recovered.clone();
@@ -480,10 +483,12 @@ impl RemoteFs for TelegramClient {
 
     async fn close(&self) -> CoreResult<()> {
         self.alive.store(false, Ordering::Release);
-        let idx = self.index.lock().await.clone();
-        let mid = *self.manifest_msg_id.lock().await;
-        let pending = self.oplog_pending.load(Ordering::Acquire);
-        save_full_async(&self.db_path, &self.target_key, self.role.label(), mid, pending, &idx).await;
+        if self.format == TelegramFormat::Gravbay {
+            let idx = self.index.lock().await.clone();
+            let mid = *self.manifest_msg_id.lock().await;
+            let pending = self.oplog_pending.load(Ordering::Acquire);
+            save_full_async(&self.db_path, &self.target_key, self.role.label(), mid, pending, &idx).await;
+        }
         let _ = self.running.session.persist();
         self.running.stop();
         Ok(())

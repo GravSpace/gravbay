@@ -43,13 +43,7 @@ impl GravbayApp {
             .map(|(i, bm)| {
                 let matched = existing
                     .and_then(|p| p.members.iter().find(|m| m.bookmark_id == bm.id));
-                let self_encrypted = matches!(
-                    bm.auth,
-                    AuthMethod::Telegram {
-                        encrypt_files: true,
-                        ..
-                    }
-                );
+                let self_encrypted = crate::app_pools_connect::is_member_self_encrypted(bm);
                 let quota_gb = matched
                     .and_then(|m| m.quota_limit_bytes)
                     .map(|b| format!("{:.1}", b as f64 / (1024.0 * 1024.0 * 1024.0)))

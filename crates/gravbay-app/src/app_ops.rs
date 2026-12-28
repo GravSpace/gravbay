@@ -225,6 +225,7 @@ pub(crate) fn spawn_list_dir(
         return;
     };
     let bookmark = app.tabs.active().bookmark.clone();
+    let jump_chain = crate::app_pools_connect::resolve_active_jump_chain(app, bookmark.as_ref());
     if let Some(bm) = bookmark.as_ref() {
         app.record_recent_path(&bm.name, path.as_str());
     }
@@ -245,6 +246,7 @@ pub(crate) fn spawn_list_dir(
             .spawn(crate::reconnect::run_with_reconnect(
                 fs,
                 bookmark,
+                jump_chain,
                 host_keys,
                 move |client| {
                     let p = path_for_req.clone();
@@ -286,6 +288,7 @@ pub(crate) fn spawn_tree_toggle(
         return;
     };
     let bookmark = app.tabs.active().bookmark.clone();
+    let jump_chain = crate::app_pools_connect::resolve_active_jump_chain(app, bookmark.as_ref());
     let host_keys = Arc::clone(&app.host_keys);
     let need_fetch = app.tabs.active_mut().tree.toggle_expand(&path);
     if !need_fetch {
@@ -303,6 +306,7 @@ pub(crate) fn spawn_tree_toggle(
             .spawn(crate::reconnect::run_with_reconnect(
                 fs,
                 bookmark,
+                jump_chain,
                 host_keys,
                 move |client| {
                     let p = path_req.clone();

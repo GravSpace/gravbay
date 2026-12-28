@@ -38,7 +38,9 @@ pub(crate) fn resolve_jump_chain<'a>(
             });
         }
         let Some(jb) = all_bookmarks.iter().find(|b| b.id == jid) else {
-            break;
+            return Err(CoreError::Config {
+                message: format!("ProxyJump bookmark '{jid}' not found"),
+            });
         };
         chain.push(jb);
         cursor = jb.jump_bookmark_id.as_deref();
@@ -56,6 +58,15 @@ pub(crate) fn resolve_jump_bookmarks(
         .into_iter()
         .cloned()
         .collect())
+}
+
+/// Resolve the active tab's `ProxyJump` chain, returning an empty list if unconfigured/missing.
+pub(crate) fn resolve_active_jump_chain(
+    app: &crate::app::GravbayApp,
+    bm: Option<&Bookmark>,
+) -> Vec<Bookmark> {
+    bm.and_then(|b| resolve_jump_bookmarks(b, &app.bookmarks.config.bookmarks).ok())
+        .unwrap_or_default()
 }
 
 /// Resolve a bookmark's `ProxyJump` chain, emitting an error toast and notifying GPUI on failure.
@@ -162,6 +173,8 @@ mod tests {
                 chat_id: None,
                 encrypt_files: true,
                 use_topics: false,
+                format: gravbay_core::TelegramFormat::Gravbay,
+                gravspace_db_path: None,
             },
         );
         assert!(is_member_self_encrypted(&tg_enc));
@@ -178,6 +191,11 @@ mod tests {
         let chain = resolve_jump_chain(&a, &all).expect("chain");
         let ids: Vec<&str> = chain.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, vec!["c", "b"]);
+
+        let mut missing = a.clone();
+        missing.jump_bookmark_id = Some("nonexistent".into());
+        let err = resolve_jump_chain(&missing, &all).unwrap_err();
+        assert!(err.to_string().contains("nonexistent"));
 
         let mut cyc = c.clone();
         cyc.jump_bookmark_id = Some("a".into());

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, ExternalPaths, PathPromptOptions};
-use gravbay_core::{RemoteFs, RemotePath};
+use gravbay_core::RemotePath;
 use gravbay_transfer::{ConflictAction, ConflictDecision, Direction, TransferId, TransferState};
 
 use crate::app::GravbayApp;
@@ -125,8 +125,19 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
                     if completed_uploads > last_completed_uploads && app.tabs.active().fs.is_some()
                     {
                         last_completed_uploads = completed_uploads;
-                        let path = app.tabs.active().browser.current_path.clone();
-                        spawn_list_dir(app, path, false, cx);
+                        let active_bm_id =
+                            app.tabs.active().bookmark.as_ref().map(|b| b.id.as_str());
+                        let matches_active = active_bm_id.is_some_and(|id| {
+                            app.transfer_snapshot.jobs.iter().any(|j| {
+                                j.direction == Direction::Upload
+                                    && j.state == TransferState::Completed
+                                    && j.bookmark_id.as_deref() == Some(id)
+                            })
+                        });
+                        if matches_active {
+                            let path = app.tabs.active().browser.current_path.clone();
+                            spawn_list_dir(app, path, false, cx);
+                        }
                     } else if completed_uploads < last_completed_uploads {
                         last_completed_uploads = completed_uploads;
                     }
@@ -207,9 +218,9 @@ impl GravbayApp {
                 .await
                 .unwrap_or_default();
             let count = items.len();
-            let _ = rt
+            let dir_errs = rt
                 .spawn(async move {
-                    ensure_remote_dirs(Arc::clone(&fs), dirs).await;
+                    let failed = crate::folder_sync_walk::ensure_remote_dirs(Arc::clone(&fs), dirs).await;
                     for item in items {
                         if let Ok(mut guard) = tracker.lock() {
                             guard.record_origin(
@@ -221,10 +232,16 @@ impl GravbayApp {
                         }
                         queue.enqueue_upload(item.local, item.remote, item.size);
                     }
+                    failed
                 })
-                .await;
+                .await
+                .unwrap_or(0);
             let _ = this.update(cx, |app, cx| {
-                if count > 0 {
+                if count > 0 && dir_errs > 0 {
+                    app.show_toast(Toast::info(format!(
+                        "Queued {count} upload(s) ({dir_errs} folder(s) failed to create)"
+                    )));
+                } else if count > 0 {
                     app.show_toast(Toast::info(format!("Queued {count} upload(s)")));
                 } else {
                     app.show_toast(Toast::info("No files found to upload"));
@@ -446,35 +463,5 @@ fn collect_one(
             remote: remote_target,
             size: meta.len(),
         });
-    }
-}
-
-async fn ensure_remote_dirs(fs: Arc<dyn RemoteFs>, mut dirs: Vec<RemotePath>) {
-    if dirs.is_empty() {
-        return;
-    }
-    // Group by depth so parent folders exist before children while siblings run concurrently.
-    dirs.sort_by_key(|d| d.as_str().bytes().filter(|&b| b == b'/').count());
-    let mut start = 0_usize;
-    while start < dirs.len() {
-        let depth = dirs[start].as_str().bytes().filter(|&b| b == b'/').count();
-        let mut end = start + 1;
-        while end < dirs.len()
-            && dirs[end].as_str().bytes().filter(|&b| b == b'/').count() == depth
-        {
-            end += 1;
-        }
-        for chunk in dirs[start..end].chunks(6) {
-            let mut set = tokio::task::JoinSet::new();
-            for dir in chunk {
-                let fs_c = Arc::clone(&fs);
-                let dir_c = dir.clone();
-                set.spawn(async move {
-                    let _ = fs_c.mkdir(&dir_c).await;
-                });
-            }
-            while set.join_next().await.is_some() {}
-        }
-        start = end;
     }
 }

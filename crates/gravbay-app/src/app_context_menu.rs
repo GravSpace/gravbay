@@ -86,7 +86,7 @@ pub(crate) fn build_entry_menu(
             "New folder",
             None,
             false,
-            !supports_rename,
+            !(supports_write && supports_rename),
             {
                 let v = view.clone();
                 move |_, w, cx| {
@@ -219,8 +219,8 @@ pub(crate) fn build_entry_menu(
     ));
 
     let (perm_label, perm_hint, perm_disabled) = match perm_mode {
-        EntryPermMode::Posix => ("Permissions (chmod)", None, false),
-        EntryPermMode::S3Acl => ("Object access (ACL)", None, false),
+        EntryPermMode::Posix => ("Permissions (chmod)", None, !supports_write),
+        EntryPermMode::S3Acl => ("Object access (ACL)", None, !supports_write),
         EntryPermMode::Unsupported(proto) => ("Permissions", Some(proto), true),
     };
     let v_mod = view.clone();

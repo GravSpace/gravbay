@@ -195,10 +195,26 @@ impl GravbayApp {
             cx.notify();
             return;
         };
+        let (format, gravspace_db_path) = self
+            .active_access_bookmark(&bm_id)
+            .map(|bm| match bm.auth {
+                AuthMethod::Telegram {
+                    format,
+                    gravspace_db_path,
+                    ..
+                } => (
+                    format,
+                    gravspace_db_path.map(|p| p.display().to_string()),
+                ),
+                _ => (gravbay_core::TelegramFormat::Gravbay, None),
+            })
+            .unwrap_or((gravbay_core::TelegramFormat::Gravbay, None));
         let bundle = TelegramShareBundle {
             target,
             chat_id,
             use_topics,
+            format,
+            gravspace_db_path,
             key: secret,
         };
         match bundle.encode() {

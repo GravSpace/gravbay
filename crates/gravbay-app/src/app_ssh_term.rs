@@ -14,12 +14,40 @@ pub(crate) fn format_ssh_command(
     jump_chain: &[&Bookmark],
     remote_dir: Option<&str>,
 ) -> String {
+    format_ssh_command_for_os(bm, jump_chain, remote_dir, cfg!(target_os = "windows"))
+}
+
+pub(crate) fn format_ssh_command_for_os(
+    bm: &Bookmark,
+    jump_chain: &[&Bookmark],
+    remote_dir: Option<&str>,
+    is_windows: bool,
+) -> String {
+    let q = |s: &str| {
+        if is_windows {
+            win_quote(s)
+        } else {
+            shell_quote(s)
+        }
+    };
+    let needs_quote = |s: &str| {
+        s.chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | ';' | '&' | '|' | '$' | '`' | '(' | ')'))
+    };
+    let q_if_needed = |s: &str| {
+        if needs_quote(s) {
+            q(s)
+        } else {
+            s.to_string()
+        }
+    };
     let user = if bm.username.trim().is_empty() {
         String::new()
     } else {
         format!("{}@", bm.username.trim())
     };
-    let mut cmd = format!("ssh -p {} {}{}", bm.port, user, bm.host.trim());
+    let target = format!("{user}{}", bm.host.trim());
+    let mut cmd = format!("ssh -p {} {}", bm.port, q_if_needed(&target));
     if !jump_chain.is_empty() {
         let hops: Vec<String> = jump_chain
             .iter()
@@ -36,22 +64,27 @@ pub(crate) fn format_ssh_command(
                 }
             })
             .collect();
-        cmd.push_str(&format!(" -J {}", shell_quote(&hops.join(","))));
+        cmd.push_str(&format!(" -J {}", q(&hops.join(","))));
     }
     if let AuthMethod::SshKey { key_path } = &bm.auth {
         let kp = key_path.display().to_string();
         if !kp.trim().is_empty() {
-            cmd.push_str(&format!(" -i {}", shell_quote(&kp)));
+            cmd.push_str(&format!(" -i {}", q(&kp)));
         }
     }
     if let Some(dir) = remote_dir.map(str::trim).filter(|d| !d.is_empty() && *d != "/") {
-        cmd.push_str(&format!(" -t {}", shell_quote(&format!("cd {} && exec $SHELL -l", shell_quote(dir)))));
+        let remote_cmd = format!("cd {} && exec $SHELL -l", shell_quote(dir));
+        cmd.push_str(&format!(" -t {}", q(&remote_cmd)));
     }
     cmd
 }
 
 fn shell_quote(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+fn win_quote(raw: &str) -> String {
+    format!("\"{}\"", raw.replace('"', "\"\""))
 }
 
 fn launch_system_terminal(ssh_cmd: &str) -> Result<(), String> {
@@ -195,5 +228,24 @@ mod tests {
         mid.port = 22;
         let cmd = format_ssh_command(&bm, &[&jump, &mid], None);
         assert!(cmd.contains("-J 'ops@bastion.example.com:2202,relay@10.0.0.2'"));
+    }
+
+    #[test]
+    fn quotes_special_targets_and_uses_windows_double_quotes() {
+        let bm = Bookmark::new(
+            "id",
+            "Weird",
+            ProtocolKind::Sftp,
+            "my host.local",
+            "u ser",
+            AuthMethod::SshKey {
+                key_path: PathBuf::from(r"C:\Users\me\id_ed25519"),
+            },
+        );
+        let posix = format_ssh_command_for_os(&bm, &[], Some("/a/b c"), false);
+        assert!(posix.contains("'u ser@my host.local'"));
+        let win = format_ssh_command_for_os(&bm, &[], Some("/a/b c"), true);
+        assert!(win.contains("\"u ser@my host.local\""));
+        assert!(win.contains("-i \"C:\\Users\\me\\id_ed25519\""));
     }
 }

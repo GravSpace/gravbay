@@ -56,6 +56,10 @@ impl GravbayApp {
             Some(ActiveModal::TextPrompt {
                 kind: TextPromptKind::NewFolder,
             }) => {
+                if !self.guard_tab_writable(self.tabs.active_id(), "create folder", cx) {
+                    self.prompt_input = None;
+                    return;
+                }
                 if let Some(fs) = self.tabs.active().fs.clone() {
                     let parent = self.tabs.active().browser.current_path.clone();
                     let hl = parent.join(val.trim()).ok();
@@ -71,6 +75,10 @@ impl GravbayApp {
             Some(ActiveModal::TextPrompt {
                 kind: TextPromptKind::Rename { from },
             }) => {
+                if !self.guard_tab_writable(self.tabs.active_id(), "rename", cx) {
+                    self.prompt_input = None;
+                    return;
+                }
                 if let Some(fs) = self.tabs.active().fs.clone() {
                     let parent = self.tabs.active().browser.current_path.clone();
                     let hl = parent.join(val.trim()).ok();
@@ -161,6 +169,9 @@ impl GravbayApp {
                         if let Some(ActiveModal::ConfirmDelete { path, is_dir, .. }) =
                             this.modal.take()
                         {
+                            if !this.guard_tab_writable(this.tabs.active_id(), "delete", cx) {
+                                return;
+                            }
                             let close_pv = this.preview.as_ref().is_some_and(|pv| {
                                 pv.entry.path == path
                                     || (is_dir

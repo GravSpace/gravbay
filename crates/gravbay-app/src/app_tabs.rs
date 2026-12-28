@@ -39,8 +39,14 @@ impl GravbayApp {
         let bookmark = tab.bookmark.clone();
         let bookmark_id = bookmark.as_ref().map(|b| b.id.clone());
         let fs = tab.fs.clone();
-        let factory = bookmark
-            .map(|bm| crate::reconnect::make_reconnect_factory(bm, Arc::clone(&self.host_keys)));
+        let factory = bookmark.map(|bm| {
+            let chain = crate::app_pools_connect::resolve_jump_bookmarks(
+                &bm,
+                &self.bookmarks.config.bookmarks,
+            )
+            .unwrap_or_default();
+            crate::reconnect::make_reconnect_factory(bm, chain, Arc::clone(&self.host_keys))
+        });
         self.transfer_queue.set_session(bookmark_id, fs);
         self.transfer_queue.set_reconnect_factory(factory);
         crate::app_transfers::set_session_monitor_active(

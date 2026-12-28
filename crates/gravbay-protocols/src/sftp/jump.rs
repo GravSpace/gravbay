@@ -61,16 +61,23 @@ async fn open_ssh_step(
         Arc::clone(&node_err),
         node_alive,
     );
+    // Note: in `russh 0.65`, dropping an intermediate `Handle` only detaches its JoinHandle
+    // without cancelling the bastion session task while `forward.into_stream()` holds a channel.
     let mut handle = if let Some(prev) = via {
-        let forward = prev
-            .channel_open_direct_tcpip(node.host.as_str(), u32::from(node.port), "127.0.0.1", 0)
-            .await
-            .map_err(|err| CoreError::Connection {
-                message: format!(
-                    "ProxyJump forward to {}:{} failed: {err}",
-                    node.host, node.port
-                ),
-            })?;
+        let forward = tokio::time::timeout(
+            connect_timeout,
+            prev.channel_open_direct_tcpip(node.host.as_str(), u32::from(node.port), "127.0.0.1", 0),
+        )
+        .await
+        .map_err(|_| CoreError::Timeout {
+            operation: format!("ProxyJump forward to {}:{}", node.host, node.port),
+        })?
+        .map_err(|err| CoreError::Connection {
+            message: format!(
+                "ProxyJump forward to {}:{} failed: {err}",
+                node.host, node.port
+            ),
+        })?;
         tokio::time::timeout(
             connect_timeout,
             client::connect_stream(ssh_config, forward.into_stream(), handler),

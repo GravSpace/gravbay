@@ -4,35 +4,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gravbay_core::{Bookmark, CoreError, CoreResult, HostKeyStore, RemoteFs};
-use gravbay_protocols::connect;
 use gravbay_transfer::ReconnectFactory;
 use tokio::sync::Mutex;
 
-use crate::ops::lookup_connect_secret;
+use crate::ops::connect_bookmark_with_chain;
 
 /// Maximum automatic reconnect attempts after a session drops.
 pub(crate) const MAX_RECONNECT_ATTEMPTS: usize = 3;
 
 const BASE_BACKOFF: Duration = Duration::from_millis(500);
 
-/// Open a fresh remote session for `bookmark` using credentials from the OS keychain.
+/// Open a fresh remote session for `bookmark` using its `ProxyJump` chain, `GBE1` encryption, and OS keychain credentials.
 pub(crate) async fn reconnect_session(
     bookmark: &Bookmark,
+    jump_chain: &[Bookmark],
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> CoreResult<Arc<dyn RemoteFs>> {
-    let secret = lookup_connect_secret(bookmark)?;
-    connect(bookmark, secret.as_ref(), host_keys).await
+    connect_bookmark_with_chain(bookmark, jump_chain, host_keys).await
 }
 
 /// Build a [`ReconnectFactory`] consumed by the background transfer queue on transient drops.
 pub(crate) fn make_reconnect_factory(
     bookmark: Bookmark,
+    jump_chain: Vec<Bookmark>,
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> ReconnectFactory {
     Arc::new(move || {
         let bm = bookmark.clone();
+        let jc = jump_chain.clone();
         let hk = Arc::clone(&host_keys);
-        Box::pin(async move { reconnect_session(&bm, hk).await.ok() })
+        Box::pin(async move { reconnect_session(&bm, &jc, hk).await.ok() })
     })
 }
 
@@ -42,6 +43,7 @@ pub(crate) fn make_reconnect_factory(
 pub(crate) async fn run_with_reconnect<T, F, Fut>(
     initial_fs: Arc<dyn RemoteFs>,
     bookmark: Option<Bookmark>,
+    jump_chain: Vec<Bookmark>,
     host_keys: Arc<Mutex<HostKeyStore>>,
     mut op: F,
 ) -> (CoreResult<T>, Option<Arc<dyn RemoteFs>>)
@@ -74,7 +76,7 @@ where
                     tokio::time::sleep(delay).await;
                 }
                 reconnects += 1;
-                match reconnect_session(bm, Arc::clone(&host_keys)).await {
+                match reconnect_session(bm, &jump_chain, Arc::clone(&host_keys)).await {
                     Ok(fresh) => {
                         fs = Arc::clone(&fresh);
                         swapped = Some(fresh);

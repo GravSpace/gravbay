@@ -25,6 +25,9 @@ fn direction_tag(dir: Direction) -> u8 {
 }
 
 /// Tracks completed job IDs and originating session handles across tab switches and restarts.
+///
+/// Note: Origins are queued FIFO per `(direction, remote, local)` without changing `queue.rs`
+/// (already 499 lines), so two identical concurrent transfers finishing out of order may swap handles.
 pub(crate) struct VerifyTracker<S = Arc<dyn RemoteFs>> {
     seeded: bool,
     verified_ids: HashSet<TransferId>,

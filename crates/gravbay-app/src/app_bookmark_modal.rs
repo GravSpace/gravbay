@@ -54,7 +54,20 @@ impl GravbayApp {
             host: create_input(w, cx, "example.com", &draft.host),
             port: create_input(w, cx, "22", &draft.port),
             username: create_input(w, cx, username_placeholder(draft.protocol), &draft.username),
-            key_path: create_input(w, cx, "~/.ssh/id_ed25519", &draft.key_path),
+            key_path: create_input(
+                w,
+                cx,
+                if draft.protocol == ProtocolKind::Telegram {
+                    "/path/to/storage-object/db/telegram.db"
+                } else {
+                    "~/.ssh/id_ed25519"
+                },
+                if draft.protocol == ProtocolKind::Telegram {
+                    &draft.tg_db_path
+                } else {
+                    &draft.key_path
+                },
+            ),
             password,
             bucket: create_input(w, cx, "Leave blank for all buckets", &draft.bucket),
             region: create_input(w, cx, "us-east-1", &draft.region),
@@ -81,6 +94,9 @@ impl GravbayApp {
             draft.port = inputs.port.read(cx).value().to_string();
             draft.username = inputs.username.read(cx).value().to_string();
             draft.key_path = inputs.key_path.read(cx).value().to_string();
+            if draft.protocol == ProtocolKind::Telegram {
+                draft.tg_db_path = draft.key_path.clone();
+            }
             draft.password = inputs.password.read(cx).value().to_string();
             draft.bucket = inputs.bucket.read(cx).value().to_string();
             draft.region = inputs.region.read(cx).value().to_string();
@@ -106,7 +122,18 @@ impl GravbayApp {
                 return;
             }
         };
-        if draft.encrypt_files && draft.protocol != ProtocolKind::Local {
+        let is_gravspace = draft.protocol == ProtocolKind::Telegram
+            && draft.tg_format == gravbay_core::TelegramFormat::Gravspace;
+        if is_gravspace && !draft.enc_passphrase.is_empty() {
+            if let Err(err) = KeyringStore.set_secret(
+                &bookmark.encryption_keychain_key(),
+                &SecretString::new(draft.enc_passphrase.clone()),
+            ) {
+                self.show_toast(Toast::error(err.to_string()));
+                cx.notify();
+                return;
+            }
+        } else if draft.encrypt_files && draft.protocol != ProtocolKind::Local && !is_gravspace {
             let enc_key = bookmark.encryption_keychain_key();
             if !draft.enc_passphrase.is_empty() {
                 if let Err(err) =
@@ -318,6 +345,25 @@ impl GravbayApp {
                             cx.notify();
                         }
                     }),
+                    on_tg_format: on_view_arg(cx, |this, fmt: gravbay_core::TelegramFormat, w, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.tg_format = fmt;
+                            d.test_state = TestConnState::Idle;
+                        }
+                        if fmt == gravbay_core::TelegramFormat::Gravspace {
+                            if let Some(inputs) = this.bm_inputs.as_mut() {
+                                let cur = inputs.key_path.read(cx).value().to_string();
+                                let val = if cur == "~/.ssh/id_ed25519" { "" } else { &cur };
+                                inputs.key_path = create_input(
+                                    w,
+                                    cx,
+                                    "/path/to/storage-object/db/telegram.db",
+                                    val,
+                                );
+                            }
+                        }
+                        cx.notify();
+                    }),
                     on_toggle_encrypt: on_view(cx, |this, _, cx| {
                         if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
                             d.encrypt_files = !d.encrypt_files;
@@ -367,6 +413,9 @@ impl GravbayApp {
                             Ok(bundle) => {
                                 if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
                                     d.tg_target = bundle.target;
+                                    d.tg_format = bundle.format;
+                                    d.tg_db_path =
+                                        bundle.gravspace_db_path.clone().unwrap_or_default();
                                     d.chat_id = bundle.chat_id.clone().unwrap_or_default();
                                     d.encrypt_files = true;
                                     d.use_topics = bundle.use_topics;
@@ -379,6 +428,9 @@ impl GravbayApp {
                                     inputs
                                         .enc_passphrase
                                         .update(cx, |s, cx| s.set_value(key, w, cx));
+                                    if let Some(dbp) = bundle.gravspace_db_path {
+                                        inputs.key_path.update(cx, |s, cx| s.set_value(dbp, w, cx));
+                                    }
                                 }
                                 this.show_toast(Toast::success(
                                     "Unlock bundle applied — add API credentials and save",

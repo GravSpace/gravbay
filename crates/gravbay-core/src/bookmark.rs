@@ -67,6 +67,17 @@ pub enum TelegramTarget {
     SavedMessages,
 }
 
+/// Remote message & index format used by a Telegram Drive target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TelegramFormat {
+    /// Native Gravbay index (`gravbay_index.db.gz`, `gravbay:op:v1`, `gravbay:v1`, `GBE1`).
+    #[default]
+    Gravbay,
+    /// Compatible reader (+ raw unmanaged uploads) for `storage-object` (`gravspace:*`, `GVTG`).
+    Gravspace,
+}
+
 /// Authentication mechanism referenced by a bookmark.
 ///
 /// Secrets (passwords, key passphrases, S3 secret keys) live exclusively
@@ -104,6 +115,12 @@ pub enum AuthMethod {
         /// Map top-level folders to native Telegram Forum Topics (Supergroup with Topics only).
         #[serde(default)]
         use_topics: bool,
+        /// Message/index format (`Gravbay` by default, or `Gravspace` for `storage-object`).
+        #[serde(default)]
+        format: TelegramFormat,
+        /// Optional local path to `storage-object`'s `telegram.db` (read-only) for `GVTG` decryption.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gravspace_db_path: Option<PathBuf>,
     },
     /// Google Drive OAuth 2.0 (optional client secret and refresh token live in OS keychain).
     GoogleDrive {
@@ -270,7 +287,7 @@ pub struct BookmarkGroup {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthMethod, Bookmark, ProtocolKind, TelegramTarget};
+    use super::{AuthMethod, Bookmark, ProtocolKind, TelegramFormat, TelegramTarget};
 
     #[test]
     fn deserializes_legacy_bookmark_without_m4_fields() {
@@ -339,6 +356,8 @@ type = "password"
                 chat_id: Some(-100999),
                 encrypt_files: true,
                 use_topics: false,
+                format: TelegramFormat::Gravbay,
+                gravspace_db_path: None,
             },
         );
         assert!(bm.tls_enabled());
@@ -370,6 +389,8 @@ api_id = 12345
                 target: TelegramTarget::Channel,
                 encrypt_files: false,
                 use_topics: false,
+                format: TelegramFormat::Gravbay,
+                gravspace_db_path: None,
                 ..
             }
         ));

@@ -56,7 +56,7 @@ impl GravbayApp {
             (None, false, role) => role,
         };
         let can_open_access = access.is_some_and(|a| !a.is_saved_messages);
-        let supports_chmod = !matches!(perm_mode, EntryPermMode::Unsupported(_));
+        let supports_chmod = supports_write && !matches!(perm_mode, EntryPermMode::Unsupported(_));
         let perm_tooltip = match perm_mode {
             EntryPermMode::Posix => "Permissions (chmod)",
             EntryPermMode::S3Acl => "Object access (ACL)",

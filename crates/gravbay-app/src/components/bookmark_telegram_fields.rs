@@ -6,7 +6,7 @@ use gpui_kit::{
     div, px, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled,
 };
-use gravbay_core::TelegramTarget;
+use gravbay_core::{TelegramFormat, TelegramTarget};
 
 use crate::components::modal_ui::{
     checkbox_card, field_row, label_text, password_field_row, segmented_item, segmented_track,
@@ -22,15 +22,49 @@ pub(super) fn render_telegram_fields(
     api_id: &Entity<InputState>,
     api_hash: &Entity<InputState>,
     tg_target: TelegramTarget,
+    tg_format: TelegramFormat,
     chat_id: &Entity<InputState>,
+    db_path: &Entity<InputState>,
     encrypt_files: bool,
     use_topics: bool,
     enc_passphrase: &Entity<InputState>,
     on_tg_target: ArgCallback<TelegramTarget>,
+    on_tg_format: ArgCallback<TelegramFormat>,
     on_toggle_encrypt: UiCallback,
     on_toggle_topics: UiCallback,
     on_import_bundle: UiCallback,
 ) -> impl IntoElement {
+    let fmt_cb = std::rc::Rc::new(on_tg_format);
+    let cb_gb = fmt_cb.clone();
+    let cb_gs = fmt_cb;
+    let is_gravspace = tg_format == TelegramFormat::Gravspace;
+    let format_row = div()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(label_text(p, "Drive format"))
+        .child(segmented_track(
+            p,
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(segmented_item(
+                    p,
+                    "tg-fmt-gravbay",
+                    "Gravbay",
+                    !is_gravspace,
+                    move |w, cx| cb_gb(TelegramFormat::Gravbay, w, cx),
+                ))
+                .child(segmented_item(
+                    p,
+                    "tg-fmt-gravspace",
+                    "Gravspace (storage-object)",
+                    is_gravspace,
+                    move |w, cx| cb_gs(TelegramFormat::Gravspace, w, cx),
+                )),
+        ));
     let target_cb = std::rc::Rc::new(on_tg_target);
     let cb_ch = target_cb.clone();
     let cb_sg = target_cb.clone();
@@ -116,16 +150,38 @@ pub(super) fn render_telegram_fields(
         .flex()
         .flex_col()
         .gap(px(10.0))
+        .child(format_row)
         .child(target_row)
         .child(id_row)
-        .child(password_field_row(p, "API Hash (OS keychain)", api_hash))
-        .child(checkbox_card(
-            p,
-            "bm-tg-encrypt",
-            "Encrypt uploaded files (AES-256-GCM)",
-            encrypt_files,
-            on_toggle_encrypt,
-        ));
+        .child(password_field_row(p, "API Hash (OS keychain)", api_hash));
+
+    if is_gravspace {
+        return section
+            .child(field_row(
+                p,
+                "storage-object DB path (optional · telegram.db, read-only)",
+                db_path,
+            ))
+            .child(password_field_row(
+                p,
+                "Gravspace unlock passphrase (optional · OS keychain)",
+                enc_passphrase,
+            ))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(p.text_muted)
+                    .child("Read-only index compatible with storage-object; new uploads are sent as raw unmanaged files. Provide telegram.db + passphrase (or paste a gravspace-key:v1 bundle) to decrypt GVTG files."),
+            );
+    }
+
+    section = section.child(checkbox_card(
+        p,
+        "bm-tg-encrypt",
+        "Encrypt uploaded files (AES-256-GCM)",
+        encrypt_files,
+        on_toggle_encrypt,
+    ));
 
     if tg_target == TelegramTarget::Supergroup {
         section = section

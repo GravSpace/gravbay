@@ -3,11 +3,12 @@
 use gravbay_core::SecretString;
 
 use super::api::{escape_query, parse_quota};
-use super::callback_page::render_callback_html;
+use super::callback_page::render_callback_html_with_scope;
 use super::auth::{
-    build_authorize_url, generate_pkce, resolve_oauth_client_with, ResolvedOAuthClient,
-    DRIVE_SCOPE,
+    build_authorize_url, build_authorize_url_for, generate_pkce, resolve_oauth_client_with,
+    ResolvedOAuthClient, DRIVE_FULL_SCOPE, DRIVE_SCOPE,
 };
+use super::root_path::parse_root_segments;
 
 #[test]
 fn pkce_challenge_and_auth_url_are_well_formed() {
@@ -20,6 +21,29 @@ fn pkce_challenge_and_auth_url_are_well_formed() {
     assert!(url.contains("access_type=offline"));
     assert!(url.contains(&format!("state={}", pkce.state)));
     assert_eq!(DRIVE_SCOPE, "https://www.googleapis.com/auth/drive.file");
+    assert_eq!(DRIVE_FULL_SCOPE, "https://www.googleapis.com/auth/drive");
+    let full_url = build_authorize_url_for(
+        "my-client.apps.googleusercontent.com",
+        "http://127.0.0.1:4321",
+        &pkce,
+        true,
+    );
+    assert!(full_url.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive&"));
+}
+
+#[test]
+fn parses_drive_root_segments_including_my_drive_root() {
+    assert_eq!(parse_root_segments(""), vec!["gravbay"]);
+    assert_eq!(parse_root_segments("   "), vec!["gravbay"]);
+    assert!(parse_root_segments("/").is_empty());
+    assert!(parse_root_segments("///").is_empty());
+    assert!(parse_root_segments("\\").is_empty());
+    assert_eq!(parse_root_segments("/gravbay/"), vec!["gravbay"]);
+    assert_eq!(parse_root_segments("Work/Backups"), vec!["Work", "Backups"]);
+    assert_eq!(
+        parse_root_segments(" /Work/temp/../Backups\\2026/ "),
+        vec!["Work", "Backups", "2026"]
+    );
 }
 
 #[test]
@@ -61,7 +85,7 @@ fn escapes_drive_query_and_parses_quota() {
 
 #[test]
 fn callback_page_renders_success_and_escapes_errors() {
-    let ok_html = render_callback_html(true, None);
+    let ok_html = render_callback_html_with_scope(true, None, "drive.file");
     assert!(ok_html.contains("<!doctype html>"));
     assert!(ok_html.contains("Google Drive connected"));
     assert!(ok_html.contains("drive.file"));
@@ -69,12 +93,19 @@ fn callback_page_renders_success_and_escapes_errors() {
     assert!(ok_html.contains("gravbay"));
     assert!(!ok_html.contains("<script"));
 
-    let denied_html = render_callback_html(false, Some("access_denied"));
+    let denied_html = render_callback_html_with_scope(false, Some("access_denied"), "drive.file");
     assert!(denied_html.contains("Authorization failed"));
     assert!(denied_html.contains("canceled"));
     assert!(denied_html.contains("access_denied"));
 
-    let xss_html = render_callback_html(false, Some("<script>alert(1)</script>"));
+    let xss_html = render_callback_html_with_scope(
+        false,
+        Some("<script>alert(1)</script>"),
+        "drive.file",
+    );
     assert!(!xss_html.contains("<script>"));
     assert!(xss_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+    let full_html = render_callback_html_with_scope(true, None, "drive");
+    assert!(full_html.contains("Google Drive (drive)"));
 }

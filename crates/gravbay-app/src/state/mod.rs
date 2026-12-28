@@ -1,5 +1,6 @@
 //! Application state modules for Gravbay M2.
 
+pub mod bookmark_draft;
 pub mod bookmarks;
 pub mod browser;
 pub mod chmod;

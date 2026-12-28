@@ -25,6 +25,8 @@ pub(crate) struct MenuCaps {
     pub(crate) has_clipboard: bool,
     pub(crate) supports_write: bool,
     pub(crate) supports_rename: bool,
+    pub(crate) supports_presign: bool,
+    pub(crate) is_sftp: bool,
 }
 
 /// Populate the context menu for a file or folder row.
@@ -45,6 +47,8 @@ pub(crate) fn build_entry_menu(
     let supports_rename = caps.supports_rename;
 
     let mut menu = if is_dir {
+        let v_pin = view.clone();
+        let e_pin_path = entry.path.as_str().to_string();
         menu.item(m3_menu_item(
             p,
             IconName::FolderOpen,
@@ -57,6 +61,20 @@ pub(crate) fn build_entry_menu(
                 let _ = v_open.update(cx, |app, cx| {
                     app.tabs.active_mut().browser.select_entry(e.clone());
                     spawn_list_dir(app, e.path, true, cx);
+                });
+            },
+        ))
+        .item(m3_menu_item(
+            p,
+            IconName::Star,
+            "Pin / unpin folder",
+            None,
+            false,
+            false,
+            move |_, _, cx| {
+                let target = e_pin_path.clone();
+                let _ = v_pin.update(cx, |app, cx| {
+                    app.toggle_pin_folder(&target, cx);
                 });
             },
         ))
@@ -225,6 +243,8 @@ pub(crate) fn build_entry_menu(
     let e_copy_to = entry.clone();
     let v_copy = view.clone();
     let e_copy = entry.clone();
+    let v_share = view.clone();
+    let e_share = entry.clone();
     let v_info = view.clone();
     let e_info = entry.clone();
     let v_del = view;
@@ -235,6 +255,7 @@ pub(crate) fn build_entry_menu(
     } else {
         "Paste here"
     };
+    let can_share = !is_dir && caps.supports_presign;
 
     menu.item(m3_menu_item(
         p,
@@ -304,6 +325,20 @@ pub(crate) fn build_entry_menu(
     ))
     .item(m3_menu_item(
         p,
+        IconName::Link2,
+        "Copy share link (1h)",
+        None,
+        false,
+        !can_share,
+        move |_, _, cx| {
+            let e = e_share.clone();
+            let _ = v_share.update(cx, |app, cx| {
+                app.copy_quick_share_link(e, cx);
+            });
+        },
+    ))
+    .item(m3_menu_item(
+        p,
         IconName::Info,
         "Get info",
         None,
@@ -341,107 +376,7 @@ pub(crate) fn build_entry_menu(
     ))
 }
 
-/// Populate the context menu for empty browser area.
-pub(crate) fn build_pane_menu(
-    p: Palette,
-    menu: PopupMenu,
-    connected: bool,
-    show_hidden: bool,
-    caps: MenuCaps,
-    view: WeakEntity<GravbayApp>,
-) -> PopupMenu {
-    let has_clipboard = caps.has_clipboard;
-    let supports_write = caps.supports_write;
-    let supports_rename = caps.supports_rename;
-    let paste_hint = if cfg!(target_os = "macos") {
-        Some("⌘V")
-    } else {
-        Some("Ctrl+V")
-    };
-    let v_new = view.clone();
-    let v_up = view.clone();
-    let v_paste = view.clone();
-    let v_ref = view.clone();
-    let v_hid = view;
-    styled_menu(menu)
-        .item(m3_menu_item(
-            p,
-            IconName::ClipboardPaste,
-            "Paste here",
-            paste_hint,
-            false,
-            !(connected && has_clipboard && supports_write),
-            move |_, _, cx| {
-                let _ = v_paste.update(cx, |app, cx| app.paste_clipboard_here(cx));
-            },
-        ))
-        .separator()
-        .item(m3_menu_item(
-            p,
-            IconName::FolderPlus,
-            "New folder",
-            None,
-            false,
-            !(connected && supports_rename),
-            move |_, w, cx| {
-                let _ = v_new.update(cx, |app, cx| {
-                    app.open_prompt(
-                        ActiveModal::TextPrompt {
-                            kind: TextPromptKind::NewFolder,
-                        },
-                        "Folder name",
-                        "",
-                        w,
-                        cx,
-                    );
-                });
-            },
-        ))
-        .item(m3_menu_item(
-            p,
-            IconName::Upload,
-            "Upload files…",
-            None,
-            false,
-            !(connected && supports_write),
-            move |_, _, cx| {
-                let _ = v_up.update(cx, |app, cx| app.prompt_upload_files(cx));
-            },
-        ))
-        .item(m3_menu_item(
-            p,
-            IconName::RefreshCw,
-            "Refresh",
-            None,
-            false,
-            !connected,
-            move |_, _, cx| {
-                let _ = v_ref.update(cx, |app, cx| {
-                    let path = app.tabs.active().browser.current_path.clone();
-                    spawn_list_dir(app, path, false, cx);
-                });
-            },
-        ))
-        .separator()
-        .item(m3_menu_item(
-            p,
-            IconName::Eye,
-            if show_hidden {
-                "Hide dotfiles"
-            } else {
-                "Show hidden files"
-            },
-            None,
-            false,
-            false,
-            move |_, _, cx| {
-                let _ = v_hid.update(cx, |app, cx| {
-                    app.tabs.active_mut().browser.toggle_hidden();
-                    cx.notify();
-                });
-            },
-        ))
-}
+pub(crate) use crate::app_context_menu_pane::build_pane_menu;
 
 pub(crate) fn weak_app(cx: &Context<GravbayApp>) -> WeakEntity<GravbayApp> {
     cx.weak_entity()

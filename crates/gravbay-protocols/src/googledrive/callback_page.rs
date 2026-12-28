@@ -2,7 +2,11 @@
 
 /// Render the OAuth loopback redirect page with zero external assets or JavaScript.
 #[must_use]
-pub fn render_callback_html(ok: bool, error_code: Option<&str>) -> String {
+pub fn render_callback_html_with_scope(
+    ok: bool,
+    error_code: Option<&str>,
+    scope_label: &str,
+) -> String {
     let title = if ok {
         "Google Drive connected — gravbay"
     } else {
@@ -14,11 +18,14 @@ pub fn render_callback_html(ok: bool, error_code: Option<&str>) -> String {
             CHECK_ICON_SVG,
             "Google Drive connected",
             "Your account is linked and ready. You can safely close this browser tab and return to Gravbay.",
-            r#"<div class="meta" role="list">
-        <div class="meta-row" role="listitem"><span>Access scope</span><strong>Google Drive (drive.file)</strong></div>
+            format!(
+                r#"<div class="meta" role="list">
+        <div class="meta-row" role="listitem"><span>Access scope</span><strong>Google Drive ({})</strong></div>
         <div class="meta-row" role="listitem"><span>Redirect</span><strong>Local loopback verified</strong></div>
         <div class="meta-row" role="listitem"><span>Credentials</span><strong>Stored in OS keychain</strong></div>
-      </div>"#.to_string(),
+      </div>"#,
+                escape_html(scope_label)
+            ),
             r#"Press <kbd>⌘W</kbd> or <kbd>Ctrl+W</kbd> to close this tab"#,
         )
     } else {

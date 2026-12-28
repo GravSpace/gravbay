@@ -8,13 +8,12 @@ use gravbay_core::{
     AuthMethod, Bookmark, CredentialStore, PoolEncryptionMode, PoolShareBundle, ProtocolKind,
     RemoteFs, RemotePath, SecretString, StoragePool, POOL_GROUP_KEYCHAIN_KEY,
 };
-use gravbay_protocols::pool::{ConnectedPoolMember, PoolClient};
+use gravbay_protocols::pool::PoolClient;
 
 use crate::app::{on_view, on_view_arg, GravbayApp};
 use crate::app_ops::create_input;
 use crate::components::pool_modal::{render_pool_modal, PoolModalCallbacks};
 use crate::keyring_store::KeyringStore;
-use crate::ops::lookup_connect_secret;
 use crate::state::modal::SettingsTab;
 use crate::state::pool::{PoolDraft, PoolMemberDraft, PoolModalTab};
 use crate::state::{ActiveModal, Toast};
@@ -172,6 +171,7 @@ impl GravbayApp {
             return;
         }
 
+        let all_bookmarks = self.bookmarks.config.bookmarks.clone();
         let tab_id = self.tabs.active_id();
         self.tabs.active_mut().status_text = format!("Connecting pool {}…", pool.name);
         self.tabs.active_mut().browser.loading = true;
@@ -181,27 +181,12 @@ impl GravbayApp {
 
         rt.spawn(async move {
             let res = async {
-                let mut connected = Vec::new();
-                for (cfg, bm) in member_specs {
-                    if !cfg.enabled {
-                        continue;
-                    }
-                    let secret = lookup_connect_secret(&bm)?;
-                    let fs = gravbay_protocols::connect(&bm, secret.as_ref(), Arc::clone(&host_keys)).await?;
-                    let self_enc = matches!(
-                        bm.auth,
-                        AuthMethod::Telegram {
-                            encrypt_files: true,
-                            ..
-                        }
-                    );
-                    connected.push(ConnectedPoolMember {
-                        config: cfg,
-                        label: bm.name,
-                        member_self_encrypted: self_enc,
-                        fs,
-                    });
-                }
+                let connected = crate::app_pools_connect::connect_pool_members(
+                    member_specs,
+                    &all_bookmarks,
+                    host_keys,
+                )
+                .await?;
                 let client = Arc::new(PoolClient::open(&pool, enc_cfg, group_pass, connected)?);
                 let entries = client.list(&RemotePath::root()).await?;
                 Ok::<_, gravbay_core::CoreError>((pool, client, entries))

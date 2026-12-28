@@ -36,6 +36,7 @@ pub struct SidebarCallbacks {
     pub on_import_ssh: UiCallback,
     pub on_edit_id: ArgCallback<String>,
     pub on_duplicate_id: ArgCallback<String>,
+    pub on_encrypt_pool_id: ArgCallback<String>,
     pub on_delete_id: ArgCallback<String>,
     pub on_settings: UiCallback,
 }

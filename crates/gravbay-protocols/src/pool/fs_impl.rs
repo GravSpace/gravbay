@@ -16,15 +16,17 @@ use super::router::select_member;
 use super::PoolClient;
 
 fn random_hex_id() -> CoreResult<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| CoreError::Connection {
         message: format!("failed to generate object id: {e}"),
     })?;
-    let mut out = String::with_capacity(32);
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
+    let mut out = [0_u8; 32];
+    for (i, b) in bytes.into_iter().enumerate() {
+        out[i * 2] = HEX[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX[(b & 0x0f) as usize];
     }
-    Ok(out)
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn build_remote_path(root_prefix: &str, vpath: &RemotePath, hide_name: bool) -> CoreResult<RemotePath> {
@@ -101,6 +103,9 @@ impl RemoteReader for EncryptedPoolReader {
     async fn read_next(&mut self, max_len: usize) -> CoreResult<Vec<u8>> {
         loop {
             if self.cursor < self.buf.len() {
+                if self.cursor == 0 && self.buf.len() <= max_len {
+                    return Ok(std::mem::take(&mut self.buf));
+                }
                 let end = (self.cursor + max_len).min(self.buf.len());
                 let out = self.buf[self.cursor..end].to_vec();
                 self.cursor = end;
@@ -364,6 +369,15 @@ impl RemoteFs for PoolClient {
             },
             plain_written: 0,
         })))
+    }
+
+    async fn search(&self, query: &str, limit: usize) -> CoreResult<Vec<RemoteEntry>> {
+        self.index
+            .lock()
+            .map_err(|_| CoreError::Connection {
+                message: "pool index lock poisoned".to_string(),
+            })?
+            .search_files(query, limit)
     }
 
     async fn storage_quota(&self) -> CoreResult<Option<StorageQuota>> {

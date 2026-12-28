@@ -3,6 +3,7 @@
 mod auth;
 mod client;
 mod convert;
+mod jump;
 mod stream;
 
 pub use auth::SftpHandler;

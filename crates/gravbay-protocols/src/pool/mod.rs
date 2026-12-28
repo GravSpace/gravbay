@@ -2,6 +2,7 @@
 
 mod fs_impl;
 mod index;
+mod index_search;
 mod router;
 mod sync;
 
@@ -110,11 +111,24 @@ impl PoolClient {
             })?
             .member_usage_map()?;
 
+        let mut set = tokio::task::JoinSet::new();
+        for (idx, m) in self.members.iter().enumerate() {
+            let fs = Arc::clone(&m.fs);
+            set.spawn(async move { (idx, fs.storage_quota().await.ok().flatten()) });
+        }
+        let mut live_quotas: Vec<Option<gravbay_core::StorageQuota>> =
+            vec![None; self.members.len()];
+        while let Some(res) = set.join_next().await {
+            if let Ok((idx, q)) = res {
+                if let Some(slot) = live_quotas.get_mut(idx) {
+                    *slot = q;
+                }
+            }
+        }
         let mut rows = Vec::with_capacity(self.members.len());
-        for m in &self.members {
+        for (m, live) in self.members.iter().zip(live_quotas) {
             let (indexed_bytes, file_count) =
                 usage_map.get(&m.config.bookmark_id).copied().unwrap_or((0, 0));
-            let live = m.fs.storage_quota().await.ok().flatten();
             let (used_bytes, limit_bytes, live_quota) = match live {
                 Some(q) => (
                     q.used_bytes.unwrap_or(indexed_bytes),

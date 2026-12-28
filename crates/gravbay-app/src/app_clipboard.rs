@@ -63,6 +63,11 @@ impl GravbayApp {
             return;
         };
         let tab = self.tabs.active();
+        if tab.bookmark.as_ref().is_some_and(|b| b.read_only) {
+            self.show_toast(Toast::info("Destination bookmark is read-only"));
+            cx.notify();
+            return;
+        }
         let Some(dest_fs) = tab.fs.clone() else {
             self.show_toast(Toast::info("Connect to a destination tab before pasting"));
             cx.notify();

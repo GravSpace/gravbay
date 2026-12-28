@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 
 pub mod bookmark;
+pub mod bookmark_import;
 pub mod config;
 pub mod credentials;
 pub mod entry;
@@ -16,6 +17,7 @@ pub mod share_key;
 pub mod ssh_config;
 
 pub use bookmark::{AuthMethod, Bookmark, BookmarkGroup, ProtocolKind, TelegramTarget};
+pub use bookmark_import::{parse_rclone_conf, parse_winscp_ini, slugify};
 pub use config::{AppConfig, ConflictRule, RowDensity, ThemeMode};
 pub use credentials::{CredentialStore, MemoryCredentialStore, SecretString};
 pub use entry::{EntryKind, Permissions, RemoteEntry};

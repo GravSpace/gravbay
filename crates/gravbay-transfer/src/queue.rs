@@ -12,6 +12,7 @@ use gravbay_core::{ConflictRule, RemoteFs, RemotePath};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, Notify};
 
+use crate::bandwidth::BandwidthLimiter;
 use crate::job::{
     ConflictAction, ConflictDecision, Direction, PendingConflict, TransferId, TransferJob,
     TransferState, TransferSummary,
@@ -57,7 +58,8 @@ pub(super) struct QueueInner {
     default_conflict_rule: ConflictRule,
     batch_conflict_override: Option<ConflictRule>,
     retry: RetryPolicy,
-    state_path: Option<PathBuf>,
+    pub(super) limiter: BandwidthLimiter,
+    pub(super) state_path: Option<PathBuf>,
     pub(super) dirty: bool,
 }
 
@@ -70,8 +72,8 @@ impl QueueInner {
 /// Thread-safe handle to Gravbay's background transfer queue.
 #[derive(Clone)]
 pub struct TransferQueue {
-    inner: Arc<Mutex<QueueInner>>,
-    wake: Arc<Notify>,
+    pub(super) inner: Arc<Mutex<QueueInner>>,
+    pub(super) wake: Arc<Notify>,
     runtime: Handle,
 }
 
@@ -110,6 +112,7 @@ impl TransferQueue {
             default_conflict_rule,
             batch_conflict_override: None,
             retry,
+            limiter: BandwidthLimiter::default(),
             state_path,
             dirty: false,
         };
@@ -412,6 +415,7 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
         }
         let rule = g.batch_conflict_override.unwrap_or(g.default_conflict_rule);
         let retry = g.retry;
+        let limiter = g.limiter.clone();
         let inner = &mut *g;
         for job in &mut inner.jobs {
             if to_launch.len() >= avail {
@@ -423,7 +427,7 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
                 inner.signals.insert(job.id, Arc::clone(&sig));
                 inner.trackers.insert(job.id, ThroughputTracker::default());
                 inner.dirty = true;
-                to_launch.push((Arc::clone(&fs), job.clone(), rule, retry, sig));
+                to_launch.push((Arc::clone(&fs), job.clone(), rule, retry, limiter.clone(), sig));
             }
         }
         if !to_launch.is_empty() {
@@ -434,7 +438,7 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
         }
     }
     let count = to_launch.len();
-    for (fs, job, rule, retry, sig) in to_launch {
+    for (fs, job, rule, retry, limiter, sig) in to_launch {
         let inner_c = Arc::clone(inner);
         let wake_c = Arc::clone(wake);
         let rt_c = rt.clone();
@@ -445,7 +449,7 @@ fn dispatch_ready(inner: &Arc<Mutex<QueueInner>>, wake: &Arc<Notify>, rt: &Handl
                 inner: Arc::clone(&inner_c),
                 runtime: rt_c,
             };
-            let outcome = run_job(fs, job, rule, retry, sig, &mut hooks).await;
+            let outcome = run_job(fs, job, rule, retry, sig, &limiter, &mut hooks).await;
             apply_outcome(&inner_c, id, outcome);
             wake_c.notify_one();
         });

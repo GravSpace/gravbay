@@ -9,8 +9,9 @@ publish = false
 description = "Remote filesystem protocol implementations for Gravbay"
 
 [features]
-default = ["sftp", "ftp", "webdav", "s3", "telegram", "googledrive", "pool"]
+default = ["sftp", "ftp", "webdav", "s3", "telegram", "googledrive", "pool", "localfs"]
 crypto = ["dep:aes-gcm", "dep:argon2", "dep:getrandom", "dep:zeroize"]
+localfs = []
 sftp = ["dep:russh", "dep:russh-sftp"]
 ftp = ["dep:suppaftp", "dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:webpki-roots"]
 webdav = ["dep:base64", "dep:reqwest", "dep:quick-xml", "dep:futures-util"]

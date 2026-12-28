@@ -60,6 +60,9 @@ pub struct AppConfig {
     pub row_density: RowDensity,
     /// Maximum concurrent transfers (default 3).
     pub max_concurrent_transfers: usize,
+    /// Optional global bandwidth cap in KiB/s (`None` = unlimited).
+    #[serde(default)]
+    pub max_bandwidth_kbps: Option<u64>,
     /// Default file conflict handling policy.
     pub default_conflict_rule: ConflictRule,
     /// Whether hidden files (dotfiles) are shown by default.
@@ -68,6 +71,12 @@ pub struct AppConfig {
     pub reduce_motion: bool,
     /// Automatically check GitHub Releases for newer Gravbay versions on startup.
     pub auto_check_updates: bool,
+    /// Send an OS notification when a transfer batch finishes while unfocused (`N4`).
+    #[serde(default = "default_true")]
+    pub notify_on_complete: bool,
+    /// Verify SHA-256 checksum automatically after upload/download for files ≤ 500 MiB (`N8`).
+    #[serde(default)]
+    pub verify_sha256: bool,
     /// Version tag dismissed by the user ("Skip this version").
     pub skipped_update_version: Option<String>,
     /// Named bookmark groups for the sidebar.
@@ -82,16 +91,23 @@ pub struct AppConfig {
     pub pools: Vec<StoragePool>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
             row_density: RowDensity::Comfortable,
             max_concurrent_transfers: DEFAULT_CONCURRENCY,
+            max_bandwidth_kbps: None,
             default_conflict_rule: ConflictRule::Ask,
             show_hidden_files: false,
             reduce_motion: false,
             auto_check_updates: true,
+            notify_on_complete: true,
+            verify_sha256: false,
             skipped_update_version: None,
             groups: Vec::new(),
             bookmarks: Vec::new(),

@@ -9,6 +9,7 @@ use gpui_kit::{
 use gravbay_core::entry::format_bytes;
 use gravbay_core::EntryKind;
 
+use crate::components::info_modal_sha::render_sha256_section;
 use crate::components::modal_ui::{dialog_btn, modal_shell, ModalHeader};
 use crate::components::{ArgCallback, UiCallback};
 use crate::icons::icon;
@@ -20,6 +21,8 @@ pub struct InfoModalCallbacks {
     pub on_copy_path: UiCallback,
     pub on_compute_sha256: UiCallback,
     pub on_copy_sha256: UiCallback,
+    pub on_compare_local: UiCallback,
+    pub on_text_diff: UiCallback,
     pub on_select_presign_ttl: ArgCallback<u64>,
     pub on_generate_presign: UiCallback,
     pub on_copy_presign: UiCallback,
@@ -94,6 +97,8 @@ pub fn render_info_modal(
             draft,
             cb.on_compute_sha256,
             cb.on_copy_sha256,
+            cb.on_compare_local,
+            cb.on_text_diff,
         ));
         if supports_presign {
             body = body.child(render_presign_section(
@@ -155,68 +160,6 @@ fn entry_kind_label(kind: EntryKind, name: &str) -> String {
             .map(|(_, ext)| format!("{} file", ext.to_uppercase()))
             .unwrap_or_else(|| "File".to_string()),
     }
-}
-
-fn render_sha256_section(
-    p: Palette,
-    draft: &InfoDraft,
-    on_compute: UiCallback,
-    on_copy: UiCallback,
-) -> impl IntoElement {
-    let mut card = section_card(p, "SHA-256 checksum");
-    if let Some(hex) = &draft.sha256 {
-        card = card.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(11.0))
-                        .text_color(p.text_primary)
-                        .truncate()
-                        .child(hex.clone()),
-                )
-                .child(mini_copy_btn(p, "info-copy-sha256", on_copy)),
-        );
-    } else {
-        let row = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(div().text_size(px(11.5)).text_color(p.text_muted).child(
-                if draft.computing_sha256 {
-                    "Streaming file…"
-                } else {
-                    "Computed on demand without buffering to RAM"
-                },
-            ))
-            .child(action_pill(
-                p,
-                "info-compute-sha",
-                if draft.computing_sha256 {
-                    "Hashing…"
-                } else {
-                    "Compute"
-                },
-                draft.computing_sha256,
-                on_compute,
-            ));
-        card = card.child(row);
-    }
-    if let Some(err) = &draft.sha256_error {
-        card = card.child(
-            div()
-                .text_size(px(11.0))
-                .text_color(p.status_error)
-                .child(err.clone()),
-        );
-    }
-    card
 }
 
 fn render_presign_section(
@@ -310,7 +253,7 @@ fn render_presign_section(
     card
 }
 
-fn section_card(p: Palette, title: &'static str) -> gpui_kit::Div {
+pub(super) fn section_card(p: Palette, title: &'static str) -> gpui_kit::Div {
     div()
         .p(px(10.0))
         .flex()
@@ -371,7 +314,7 @@ fn copy_box(
         .child(mini_copy_btn(p, id, on_copy))
 }
 
-fn mini_copy_btn(p: Palette, id: &'static str, on_copy: UiCallback) -> impl IntoElement {
+pub(super) fn mini_copy_btn(p: Palette, id: &'static str, on_copy: UiCallback) -> impl IntoElement {
     div()
         .id(id)
         .w(px(28.0))
@@ -390,7 +333,7 @@ fn mini_copy_btn(p: Palette, id: &'static str, on_copy: UiCallback) -> impl Into
         .child(icon(IconName::Copy, 13.0, p.text_secondary))
 }
 
-fn action_pill(
+pub(super) fn action_pill(
     p: Palette,
     id: &'static str,
     label: &'static str,

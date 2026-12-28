@@ -2,10 +2,12 @@
 
 #![deny(missing_docs)]
 
+pub mod bandwidth;
 pub mod conflict;
 pub mod job;
 pub mod progress;
 pub mod queue;
+mod queue_ctrl;
 mod queue_hooks;
 pub mod retry;
 pub mod state_store;
@@ -13,6 +15,8 @@ pub mod worker;
 
 #[cfg(test)]
 mod queue_tests;
+
+pub use bandwidth::BandwidthLimiter;
 
 pub use conflict::unique_renamed_path;
 pub use job::{

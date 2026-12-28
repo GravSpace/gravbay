@@ -65,7 +65,7 @@ impl GravbayApp {
                 cx.notify();
                 return;
             }
-            PreviewKind::Text | PreviewKind::Image | PreviewKind::Document(_) => {}
+            PreviewKind::Text | PreviewKind::Image | PreviewKind::Archive | PreviewKind::Document(_) => {}
         }
 
         self.preview = Some(state);
@@ -78,7 +78,7 @@ impl GravbayApp {
         let max_bytes = match kind {
             PreviewKind::Text => MAX_TEXT_PREVIEW_BYTES,
             PreviewKind::Image => MAX_IMAGE_PREVIEW_BYTES,
-            PreviewKind::Document(_) => MAX_DOC_PREVIEW_BYTES,
+            PreviewKind::Archive | PreviewKind::Document(_) => MAX_DOC_PREVIEW_BYTES,
             PreviewKind::Binary | PreviewKind::TooLarge { .. } => 0,
         };
         cx.spawn(async move |this, cx| {
@@ -265,6 +265,26 @@ impl GravbayApp {
                 Err(err) => {
                     if let Some(p) = self.preview.as_mut() {
                         p.content = PreviewContent::Error(err);
+                    }
+                }
+            },
+            PreviewKind::Archive => match crate::preview_format::preview_archive_bytes(file_name, &bytes) {
+                Ok(listing) => {
+                    let baseline_hash = content_hash(&listing);
+                    self.pending_editor_text = Some((listing, "plaintext"));
+                    if let Some(p) = self.preview.as_mut() {
+                        p.content = PreviewContent::Text {
+                            language: "plaintext",
+                            baseline_hash,
+                            editable: false,
+                        };
+                        p.editing = false;
+                        p.dirty = false;
+                    }
+                }
+                Err(reason) => {
+                    if let Some(p) = self.preview.as_mut() {
+                        p.content = PreviewContent::Binary { reason };
                     }
                 }
             },

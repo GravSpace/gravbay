@@ -113,6 +113,49 @@ impl SftpClient {
             alive,
         })
     }
+
+    /// Open an SSH/SFTP session tunneled through another SSH bookmark (`ProxyJump`, `N10`).
+    pub async fn connect_via_jump(
+        bookmark: &Bookmark,
+        secret: Option<&SecretString>,
+        jump_bookmark: &Bookmark,
+        jump_secret: Option<&SecretString>,
+        host_keys: Arc<Mutex<HostKeyStore>>,
+    ) -> CoreResult<Self> {
+        let config = Arc::new(build_ssh_config());
+        let ssh = super::jump::connect_via_jump(
+            bookmark,
+            secret,
+            jump_bookmark,
+            jump_secret,
+            host_keys,
+            config,
+            CONNECT_TIMEOUT,
+        )
+        .await?;
+        let channel = ssh
+            .channel_open_session()
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: format!("failed to open SSH session channel via jump: {err}"),
+            })?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: format!("server refused SFTP subsystem: {err}"),
+            })?;
+        let sftp = SftpSession::new_with_config(channel.into_stream(), build_sftp_config())
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: format!("failed to initialize SFTP session: {err}"),
+            })?;
+        Ok(Self {
+            ssh: Mutex::new(ssh),
+            sftp: Arc::new(sftp),
+            alive: Arc::new(AtomicBool::new(true)),
+        })
+    }
 }
 
 #[async_trait]

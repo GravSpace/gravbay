@@ -1,19 +1,17 @@
 //! WebDAV `RemoteFs` implementation using `reqwest` (rustls) and `quick-xml`.
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 use futures_util::stream;
 use gravbay_core::{
     Bookmark, CoreError, CoreResult, FsCapabilities, MultipartResumeState, Permissions,
-    RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString,
+    RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString, StorageQuota,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, RANGE};
 use reqwest::{Body, Client, Method, StatusCode};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::propfind::{encode_path, parse_multistatus};
+use super::propfind::{encode_path, parse_multistatus, parse_quota_multistatus};
 use super::reader::WebDavReader;
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -22,30 +20,10 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
     <d:resourcetype/>
     <d:getcontentlength/>
     <d:getlastmodified/>
+    <d:quota-used-bytes/>
+    <d:quota-available-bytes/>
   </d:prop>
 </d:propfind>"#;
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const READ_TIMEOUT: Duration = Duration::from_secs(120);
-const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
-const H2_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
-const H2_KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
-
-fn build_http_client() -> CoreResult<Client> {
-    Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
-        .tcp_keepalive(TCP_KEEPALIVE)
-        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-        .http2_keep_alive_interval(H2_KEEPALIVE_INTERVAL)
-        .http2_keep_alive_timeout(H2_KEEPALIVE_TIMEOUT)
-        .http2_keep_alive_while_idle(true)
-        .build()
-        .map_err(|err| CoreError::Connection {
-            message: format!("failed to initialize HTTP client: {err}"),
-        })
-}
 
 /// Async WebDAV client over HTTPS (or HTTP when `use_tls == Some(false)`).
 pub struct WebDavClient {
@@ -57,7 +35,7 @@ pub struct WebDavClient {
 impl WebDavClient {
     /// Build a WebDAV client from bookmark settings and verify connectivity via `PROPFIND`.
     pub async fn connect(bookmark: &Bookmark, secret: Option<&SecretString>) -> CoreResult<Self> {
-        let http = build_http_client()?;
+        let http = crate::http::shared_client()?;
         let scheme = if bookmark.tls_enabled() {
             "https"
         } else {
@@ -362,6 +340,12 @@ impl RemoteFs for WebDavClient {
         })))
     }
 
+    async fn storage_quota(&self) -> CoreResult<Option<StorageQuota>> {
+        let resp = self.send_propfind(&RemotePath::root(), "0").await?;
+        let xml = resp.text().await.map_err(map_reqwest_err)?;
+        parse_quota_multistatus(&xml)
+    }
+
     async fn close(&self) -> CoreResult<()> {
         Ok(())
     }
@@ -425,11 +409,11 @@ pub(super) fn check_status(path: &str, status: StatusCode) -> CoreResult<()> {
 mod tests {
     use reqwest::StatusCode;
 
-    use super::{build_http_client, check_status};
+    use super::check_status;
 
     #[test]
     fn http_client_builds_with_keepalives_and_timeouts() {
-        assert!(build_http_client().is_ok());
+        assert!(crate::http::shared_client().is_ok());
     }
 
     #[test]

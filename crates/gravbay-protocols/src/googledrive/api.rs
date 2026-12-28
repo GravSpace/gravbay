@@ -130,14 +130,20 @@ pub(super) async fn find_child(
     if folders_only {
         q.push_str(&format!(" and mimeType = '{FOLDER_MIME}'"));
     }
-    let resp = http
+    let mut req = http
         .get(DRIVE_FILES_URL)
         .bearer_auth(token)
         .query(&[
             ("q", q.as_str()),
             ("fields", "files(id,name,mimeType,size,modifiedTime,parents)"),
             ("pageSize", "1"),
-        ])
+            ("supportsAllDrives", "true"),
+            ("includeItemsFromAllDrives", "true"),
+        ]);
+    if folders_only {
+        req = req.query(&[("orderBy", "createdTime")]);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| CoreError::Connection {
@@ -166,10 +172,13 @@ pub(super) async fn list_children(
     let mut page_token: Option<String> = None;
 
     loop {
-        let mut req = http
-            .get(DRIVE_FILES_URL)
-            .bearer_auth(token)
-            .query(&[("q", q.as_str()), ("fields", fields.as_str()), ("pageSize", "200")]);
+        let mut req = http.get(DRIVE_FILES_URL).bearer_auth(token).query(&[
+            ("q", q.as_str()),
+            ("fields", fields.as_str()),
+            ("pageSize", "200"),
+            ("supportsAllDrives", "true"),
+            ("includeItemsFromAllDrives", "true"),
+        ]);
         if let Some(pt) = page_token.as_deref() {
             req = req.query(&[("pageToken", pt)]);
         }

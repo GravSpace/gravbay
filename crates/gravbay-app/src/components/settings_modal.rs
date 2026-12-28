@@ -11,6 +11,7 @@ use gravbay_core::config::{AppConfig, ConflictRule, RowDensity, ThemeMode};
 
 use crate::components::modal_ui::{dialog_btn, modal_shell, ModalHeader};
 use crate::components::settings_security::render_security_tab;
+use crate::components::transfer_filter::BANDWIDTH_PRESETS;
 use crate::components::{ArgCallback, UiCallback};
 use crate::state::modal::SettingsTab;
 use crate::theme::Palette;
@@ -25,10 +26,15 @@ pub struct SettingsModalCallbacks {
     pub on_toggle_auto_updates: UiCallback,
     pub on_check_updates: UiCallback,
     pub on_concurrency: ArgCallback<usize>,
+    pub on_bandwidth_limit: ArgCallback<Option<u64>>,
     pub on_conflict_rule: ArgCallback<ConflictRule>,
+    pub on_toggle_notify: UiCallback,
+    pub on_toggle_verify_sha256: UiCallback,
     pub on_remove_host: ArgCallback<String>,
     pub on_export_bookmarks: UiCallback,
+    pub on_export_encrypted_bookmarks: UiCallback,
     pub on_import_bookmarks: UiCallback,
+    pub on_import_foreign_bookmarks: UiCallback,
     pub on_close: UiCallback,
 }
 
@@ -283,6 +289,29 @@ fn render_transfers_tab(
         ));
     }
 
+    let mut bw_pills = div().flex().flex_wrap().gap(px(4.0));
+    let active_bw = cfg.max_bandwidth_kbps.filter(|v| *v > 0);
+    for &(kbps, label) in BANDWIDTH_PRESETS {
+        let cb_b = cb.clone();
+        let id: &'static str = match kbps {
+            None => "set-bw-0",
+            Some(1024) => "set-bw-1024",
+            Some(5120) => "set-bw-5120",
+            Some(10240) => "set-bw-10240",
+            Some(25600) => "set-bw-25600",
+            Some(_) => "set-bw-custom",
+        };
+        bw_pills = bw_pills.child(pill(
+            p,
+            id,
+            label,
+            active_bw == kbps,
+            move |w, cx| {
+                (cb_b.on_bandwidth_limit)(kbps, w, cx);
+            },
+        ));
+    }
+
     div()
         .flex()
         .flex_col()
@@ -313,11 +342,41 @@ fn render_transfers_tab(
         .child(
             setting_row(
                 p,
+                "Speed limit",
+                "Global bandwidth cap across active transfers",
+            )
+            .child(bw_pills),
+        )
+        .child(
+            setting_row(
+                p,
                 "File conflicts",
                 "Default policy when destination exists",
             )
             .child(rule_pills),
         )
+        .child({
+            let cb_n = cb.clone();
+            toggle_row(
+                p,
+                "set-notify-done",
+                "Desktop notifications",
+                "Notify when background transfers finish",
+                cfg.notify_on_complete,
+                move |w, cx| (cb_n.on_toggle_notify)(w, cx),
+            )
+        })
+        .child({
+            let cb_v = cb.clone();
+            toggle_row(
+                p,
+                "set-verify-sha",
+                "Verify SHA-256",
+                "Auto-check checksum after transfer (≤ 500 MiB)",
+                cfg.verify_sha256,
+                move |w, cx| (cb_v.on_toggle_verify_sha256)(w, cx),
+            )
+        })
 }
 
 pub(crate) fn setting_row(p: Palette, title: &'static str, desc: &'static str) -> gpui_kit::Div {

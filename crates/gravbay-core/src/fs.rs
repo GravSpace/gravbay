@@ -359,6 +359,16 @@ pub trait RemoteFs: Send + Sync {
         Ok(())
     }
 
+    /// Search files across indexed folders (e.g., Telegram Drive & Storage Pool SQLite, `N5`).
+    ///
+    /// Backends without a local/remote search index return [`CoreError::Unsupported`].
+    async fn search(&self, _query: &str, _limit: usize) -> CoreResult<Vec<RemoteEntry>> {
+        Err(CoreError::Unsupported {
+            operation: "cross-folder search",
+            protocol: self.protocol_name(),
+        })
+    }
+
     /// Return optional storage quota metrics (`used_bytes`, `limit_bytes`) when supported.
     async fn storage_quota(&self) -> CoreResult<Option<StorageQuota>> {
         Ok(None)

@@ -12,6 +12,7 @@ mod client;
 mod crypto;
 mod index;
 mod index_cache;
+mod index_search;
 mod index_sql;
 #[cfg(test)]
 mod index_tests;

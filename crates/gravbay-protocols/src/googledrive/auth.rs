@@ -15,6 +15,28 @@ const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 /// Non-sensitive Drive scope lets Gravbay manage files and folders it creates
 /// without requiring restricted-scope CASA verification for public releases.
 pub const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+/// Restricted full Drive scope allows reading pre-existing folders created outside Gravbay.
+pub const DRIVE_FULL_SCOPE: &str = "https://www.googleapis.com/auth/drive";
+
+/// Return the Google OAuth scope string for the requested access mode.
+#[must_use]
+pub const fn drive_scope(full_access: bool) -> &'static str {
+    if full_access {
+        DRIVE_FULL_SCOPE
+    } else {
+        DRIVE_SCOPE
+    }
+}
+
+/// Short human-readable label for the selected OAuth scope.
+#[must_use]
+pub const fn drive_scope_label(full_access: bool) -> &'static str {
+    if full_access {
+        "drive"
+    } else {
+        "drive.file"
+    }
+}
 
 /// Resolved Google OAuth Desktop App credentials (custom override or built-in default).
 #[derive(Clone)]
@@ -153,18 +175,29 @@ fn url_encode(raw: &str) -> String {
     out
 }
 
-/// Build the Google OAuth 2.0 authorization URL to open in the user's system browser.
+/// Build the Google OAuth 2.0 authorization URL using the default `drive.file` scope.
 #[must_use]
 pub fn build_authorize_url(
     client_id: &str,
     redirect_uri: &str,
     pkce: &PkceChallenge,
 ) -> String {
+    build_authorize_url_for(client_id, redirect_uri, pkce, false)
+}
+
+/// Build the Google OAuth 2.0 authorization URL for either `drive.file` or full `drive` scope.
+#[must_use]
+pub fn build_authorize_url_for(
+    client_id: &str,
+    redirect_uri: &str,
+    pkce: &PkceChallenge,
+    full_access: bool,
+) -> String {
     format!(
         "{AUTH_ENDPOINT}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&code_challenge={}&code_challenge_method=S256&state={}",
         url_encode(client_id.trim()),
         url_encode(redirect_uri),
-        url_encode(DRIVE_SCOPE),
+        url_encode(drive_scope(full_access)),
         url_encode(&pkce.challenge),
         url_encode(&pkce.state),
     )
@@ -175,6 +208,16 @@ pub async fn run_loopback_callback(
     listener: TcpListener,
     expected_state: &str,
     timeout: Duration,
+) -> CoreResult<String> {
+    run_loopback_callback_for(listener, expected_state, timeout, false).await
+}
+
+/// Wait for a single OAuth redirect and render the requested scope label on the callback page.
+pub async fn run_loopback_callback_for(
+    listener: TcpListener,
+    expected_state: &str,
+    timeout: Duration,
+    full_access: bool,
 ) -> CoreResult<String> {
     let (mut socket, _) = tokio::time::timeout(timeout, listener.accept())
         .await
@@ -218,7 +261,11 @@ pub async fn run_loopback_callback(
     } else {
         Some("missing_code")
     };
-    let body = super::callback_page::render_callback_html(ok, error_code);
+    let body = super::callback_page::render_callback_html_with_scope(
+        ok,
+        error_code,
+        drive_scope_label(full_access),
+    );
     let resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()

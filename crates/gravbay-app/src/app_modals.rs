@@ -7,187 +7,12 @@ use crate::app_ops::{create_focused_input, save_host_key, spawn_connect, spawn_f
 use crate::components::conflict_modal::render_conflict_modal;
 use crate::components::modals::{
     render_command_palette, render_delete_modal, render_host_key_modal, render_prompt_modal,
-    PaletteAction, PromptModalProps,
+    PromptModalProps,
 };
 use crate::ops;
+use crate::palette_actions::PALETTE_ACTIONS;
 use crate::state::{ActiveModal, TextPromptKind};
 use crate::theme::Palette;
-
-pub(crate) const PALETTE_ACTIONS: &[PaletteAction] = &[
-    PaletteAction {
-        id: "new_bookmark",
-        label: "New bookmark",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘N"
-        } else {
-            "Ctrl+N"
-        },
-    },
-    PaletteAction {
-        id: "new_pool",
-        label: "New storage pool",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "new_tab",
-        label: "New tab",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘T"
-        } else {
-            "Ctrl+T"
-        },
-    },
-    PaletteAction {
-        id: "close_tab",
-        label: "Close active tab",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘W"
-        } else {
-            "Ctrl+W"
-        },
-    },
-    PaletteAction {
-        id: "preview_selected",
-        label: "Preview / edit selected file",
-        shortcut: "Space",
-    },
-    PaletteAction {
-        id: "get_info",
-        label: "Get file info",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "edit_remote",
-        label: "Edit selected file in default editor",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘E"
-        } else {
-            "Ctrl+E"
-        },
-    },
-    PaletteAction {
-        id: "import_ssh",
-        label: "Import from ~/.ssh/config",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "filter",
-        label: "Filter current folder",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "refresh",
-        label: "Refresh current folder",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘R"
-        } else {
-            "Ctrl+R"
-        },
-    },
-    PaletteAction {
-        id: "toggle_hidden",
-        label: "Toggle hidden files",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘⇧H"
-        } else {
-            "Ctrl+Shift+H"
-        },
-    },
-    PaletteAction {
-        id: "new_folder",
-        label: "Create new folder",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘⇧N"
-        } else {
-            "Ctrl+Shift+N"
-        },
-    },
-    PaletteAction {
-        id: "copy_item",
-        label: "Copy selected file or folder",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘C"
-        } else {
-            "Ctrl+C"
-        },
-    },
-    PaletteAction {
-        id: "paste_item",
-        label: "Paste copied item here",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘V"
-        } else {
-            "Ctrl+V"
-        },
-    },
-    PaletteAction {
-        id: "copy_to_tabs",
-        label: "Copy to multiple destinations…",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘⇧V"
-        } else {
-            "Ctrl+Shift+V"
-        },
-    },
-    PaletteAction {
-        id: "copy_path",
-        label: "Copy remote path",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘⇧C"
-        } else {
-            "Ctrl+Shift+C"
-        },
-    },
-    PaletteAction {
-        id: "upload_files",
-        label: "Upload files or folders…",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "download_selected",
-        label: "Download selected file…",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "toggle_queue",
-        label: "Toggle transfer queue",
-        shortcut: if cfg!(target_os = "macos") {
-            "⌘J"
-        } else {
-            "Ctrl+J"
-        },
-    },
-    PaletteAction {
-        id: "toggle_theme",
-        label: "Toggle light / dark theme",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "toggle_density",
-        label: "Toggle compact / comfortable rows",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "toggle_reduce_motion",
-        label: "Toggle reduce motion",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "open_settings",
-        label: "Open settings…",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "check_updates",
-        label: "Check for updates…",
-        shortcut: "",
-    },
-    PaletteAction {
-        id: "toggle_auto_updates",
-        label: "Toggle automatic update checks",
-        shortcut: "",
-    },
-];
 
 impl GravbayApp {
     pub(crate) fn open_prompt(
@@ -246,6 +71,20 @@ impl GravbayApp {
                         cx,
                     );
                 }
+            }
+            Some(ActiveModal::TextPrompt {
+                kind: TextPromptKind::ExportGbePassphrase,
+            }) => {
+                self.prompt_input = None;
+                self.export_bookmarks_encrypted_with_pass(gravbay_core::SecretString::new(val), cx);
+                return;
+            }
+            Some(ActiveModal::TextPrompt {
+                kind: TextPromptKind::ImportGbePassphrase { path },
+            }) => {
+                self.prompt_input = None;
+                self.import_gbe_with_pass(path, gravbay_core::SecretString::new(val), cx);
+                return;
             }
             other => self.modal = other,
         }
@@ -346,10 +185,58 @@ impl GravbayApp {
             ActiveModal::Update(draft) => Some(self.render_update_modal_view(p, draft, cx)),
             ActiveModal::Settings { tab } => Some(self.render_settings_modal_view(p, *tab, cx)),
             ActiveModal::PoolManager(draft) => self.render_pool_modal_view(p, draft, cx),
+            ActiveModal::BatchRename(draft) => {
+                let inputs = self.batch_rename_inputs.as_ref()?;
+                Some(
+                    crate::components::batch_rename_modal::render_batch_rename_modal(
+                        p,
+                        draft,
+                        inputs,
+                        reduce,
+                        crate::components::batch_rename_modal::BatchRenameCallbacks {
+                            on_toggle_numbered: on_view(cx, |this, _, cx| {
+                                if let Some(ActiveModal::BatchRename(d)) = this.modal.as_mut() {
+                                    d.opts.numbered = !d.opts.numbered;
+                                }
+                                let _ = this.sync_batch_rename_opts(cx);
+                                cx.notify();
+                            }),
+                            on_refresh_preview: on_view(cx, |this, _, cx| {
+                                let _ = this.sync_batch_rename_opts(cx);
+                                cx.notify();
+                            }),
+                            on_apply: on_view(cx, |this, _, cx| this.apply_batch_rename(cx)),
+                            on_cancel: on_view(cx, |this, _, cx| {
+                                this.modal = None;
+                                this.batch_rename_inputs = None;
+                                cx.notify();
+                            }),
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            ActiveModal::FolderSync(draft) => Some(
+                crate::components::folder_sync_modal::render_folder_sync_modal(
+                    p,
+                    draft,
+                    reduce,
+                    crate::components::folder_sync_modal::FolderSyncCallbacks {
+                        on_toggle_ignore: on_view(cx, |this, _, cx| this.toggle_sync_ignore(cx)),
+                        on_toggle_mirror: on_view(cx, |this, _, cx| this.toggle_sync_mirror(cx)),
+                        on_toggle_item: on_view_arg(cx, |this, idx, _, cx| {
+                            this.toggle_sync_item(idx, cx);
+                        }),
+                        on_sync: on_view(cx, |this, _, cx| this.run_folder_sync(cx)),
+                        on_cancel: on_view(cx, |this, _, cx| this.cancel_folder_sync(cx)),
+                    },
+                )
+                .into_any_element(),
+            ),
             ActiveModal::Info(draft) => Some(self.render_info_modal_view(p, draft, cx)),
             ActiveModal::TextPrompt { kind } => {
                 let input = self.prompt_input.as_ref()?;
-                let (title, sub, label, btn) = match kind {
+                let (title, sub, label, btn, masked) = match kind {
                     TextPromptKind::NewFolder => (
                         "New folder",
                         Some(SharedString::from(
@@ -357,21 +244,44 @@ impl GravbayApp {
                         )),
                         "Folder name",
                         "Create",
+                        false,
                     ),
                     TextPromptKind::Rename { from } => (
                         "Rename entry",
                         Some(SharedString::from(from.file_name().to_string())),
                         "New name",
                         "Rename",
+                        false,
                     ),
                     TextPromptKind::Filter => (
                         "Filter folder",
                         Some(SharedString::from("Leave empty to show all entries")),
                         "Filename contains",
                         "Apply",
+                        false,
+                    ),
+                    TextPromptKind::ExportGbePassphrase => (
+                        "Export encrypted backup",
+                        Some(SharedString::from(
+                            "Independent passphrase — required when importing this .gbe file",
+                        )),
+                        "Backup passphrase",
+                        "Choose file…",
+                        true,
+                    ),
+                    TextPromptKind::ImportGbePassphrase { path } => (
+                        "Unlock encrypted backup",
+                        Some(SharedString::from(
+                            path.file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "backup.gbe".to_string()),
+                        )),
+                        "Backup passphrase",
+                        "Decrypt & import",
+                        true,
                     ),
                 };
-                Some(self.render_single_prompt(p, title, sub, label, btn, input, None, cx))
+                Some(self.render_single_prompt(p, title, sub, label, btn, masked, input, None, cx))
             }
             ActiveModal::CommandPalette { query } => {
                 let input = self.prompt_input.as_ref()?;
@@ -383,8 +293,35 @@ impl GravbayApp {
                         input,
                         &active_q,
                         PALETTE_ACTIONS,
+                        &self.recent_paths,
                         reduce,
                         on_view_arg(cx, |this, id, w, cx| this.run_palette_action(id, w, cx)),
+                        on_view_arg(cx, |this, (bm_name, path_str): (String, String), _, cx| {
+                            this.modal = None;
+                            this.prompt_input = None;
+                            if this
+                                .tabs
+                                .active()
+                                .bookmark
+                                .as_ref()
+                                .is_some_and(|b| b.name == bm_name)
+                                && this.tabs.active().fs.is_some()
+                            {
+                                if let Ok(rp) = gravbay_core::RemotePath::parse(&path_str) {
+                                    crate::app_ops::spawn_list_dir(this, rp, true, cx);
+                                }
+                            } else if let Some(bm) = this
+                                .bookmarks
+                                .config
+                                .bookmarks
+                                .iter()
+                                .find(|b| b.name == bm_name)
+                                .cloned()
+                            {
+                                spawn_connect(this, bm, cx);
+                            }
+                            cx.notify();
+                        }),
                         on_view(cx, |this, _, cx| {
                             this.modal = None;
                             this.prompt_input = None;
@@ -405,6 +342,7 @@ impl GravbayApp {
         subtitle: Option<SharedString>,
         field_label: &'static str,
         confirm_label: &'static str,
+        masked: bool,
         input: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
         extra_hint: Option<SharedString>,
         cx: &mut Context<Self>,
@@ -417,6 +355,7 @@ impl GravbayApp {
                 field_label,
                 confirm_label,
                 extra_hint,
+                masked,
                 reduce_motion: self.bookmarks.config.reduce_motion,
             },
             input,

@@ -13,7 +13,15 @@ use crate::app_ops::spawn_list_dir;
 use crate::state::{ActiveModal, Toast};
 
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+const SESSION_POLL_INTERVAL: Duration = Duration::from_millis(3000);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(2000);
+
+static SESSION_MONITOR_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_session_monitor_active(active: bool) {
+    SESSION_MONITOR_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// One resolved upload item paired with any directories that should exist first.
 struct UploadItem {
@@ -36,16 +44,21 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
     let rt_bg = rt.clone();
     rt.spawn(async move {
         let mut last_rev: u64 = u64::MAX;
-        let mut tick: u32 = 0;
+        let mut persist_tick: u32 = 0;
+        let mut session_elapsed = Duration::ZERO;
         loop {
-            let interval = if active_bg.load(std::sync::atomic::Ordering::Relaxed) {
+            let busy = active_bg.load(std::sync::atomic::Ordering::Relaxed);
+            let watching = SESSION_MONITOR_ACTIVE.load(std::sync::atomic::Ordering::Relaxed);
+            let interval = if busy {
                 ACTIVE_POLL_INTERVAL
+            } else if watching {
+                SESSION_POLL_INTERVAL
             } else {
                 IDLE_POLL_INTERVAL
             };
             tokio::time::sleep(interval).await;
-            tick = tick.wrapping_add(1);
-            if tick.is_multiple_of(5) {
+            persist_tick = persist_tick.wrapping_add(1);
+            if (busy || persist_tick.is_multiple_of(5)) && queue_bg.is_dirty() {
                 let q = queue_bg.clone();
                 let _ = rt_bg.spawn_blocking(move || q.persist_if_dirty()).await;
             }
@@ -53,18 +66,45 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
             if let Some((rev, _)) = &next {
                 last_rev = *rev;
             }
-            if tx.send(next).await.is_err() {
-                break;
+            session_elapsed = session_elapsed.saturating_add(interval);
+            let should_check_sessions = watching && session_elapsed >= SESSION_POLL_INTERVAL;
+            if next.is_some() || should_check_sessions {
+                session_elapsed = Duration::ZERO;
+                if tx.send(next).await.is_err() {
+                    break;
+                }
             }
         }
     });
     cx.spawn(async move |this, cx| {
         let mut last_completed_uploads: usize = 0;
+        let mut verified_ids: std::collections::HashSet<TransferId> =
+            std::collections::HashSet::new();
+        let mut was_busy = false;
         while let Some(maybe_snap) = rx.recv().await {
             let updated = this.update(cx, |app, cx| {
                 let mut changed = false;
                 if let Some((_, snap)) = maybe_snap {
                     let is_busy = snap.summary.active_count > 0 || snap.summary.queued_count > 0;
+                    if was_busy && !is_busy && app.bookmarks.config.notify_on_complete {
+                        let failed = snap
+                            .jobs
+                            .iter()
+                            .filter(|j| matches!(j.state, TransferState::Failed { .. }))
+                            .count();
+                        let done = snap
+                            .jobs
+                            .iter()
+                            .filter(|j| j.state == TransferState::Completed)
+                            .count();
+                        let body = if failed > 0 {
+                            format!("{done} completed, {failed} failed")
+                        } else {
+                            format!("{done} transfer(s) finished")
+                        };
+                        crate::notify_os::send_os_notification("Gravbay transfers", &body);
+                    }
+                    was_busy = is_busy;
                     active_flag.store(is_busy, std::sync::atomic::Ordering::Relaxed);
                     let completed_uploads = snap
                         .jobs
@@ -74,6 +114,7 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
                         })
                         .count();
                     let pending_conflict = snap.pending_conflict.clone();
+                    crate::app_verify::check_and_spawn_verify(app, &snap, &mut verified_ids, cx);
                     app.transfer_snapshot = snap;
                     changed = true;
 
@@ -94,6 +135,8 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
                 }
                 let edit_changed = app.drain_edit_events();
                 let conn_changed = app.tabs.sync_disconnected_states();
+                let has_sessions = app.tabs.tabs().iter().any(|t| t.fs.is_some());
+                set_session_monitor_active(has_sessions);
                 if changed || edit_changed || conn_changed {
                     cx.notify();
                 }
@@ -150,7 +193,11 @@ impl GravbayApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let (dirs, items) = collect_uploads(&paths, &base);
+            let base_walk = base.clone();
+            let (dirs, items) = rt
+                .spawn_blocking(move || collect_uploads(&paths, &base_walk))
+                .await
+                .unwrap_or_default();
             let count = items.len();
             let _ = rt
                 .spawn(async move {
@@ -363,8 +410,32 @@ fn collect_one(
     }
 }
 
-async fn ensure_remote_dirs(fs: Arc<dyn RemoteFs>, dirs: Vec<RemotePath>) {
-    for dir in dirs {
-        let _ = fs.mkdir(&dir).await;
+async fn ensure_remote_dirs(fs: Arc<dyn RemoteFs>, mut dirs: Vec<RemotePath>) {
+    if dirs.is_empty() {
+        return;
+    }
+    // Group by depth so parent folders exist before children while siblings run concurrently.
+    dirs.sort_by_key(|d| d.as_str().bytes().filter(|&b| b == b'/').count());
+    let mut start = 0_usize;
+    while start < dirs.len() {
+        let depth = dirs[start].as_str().bytes().filter(|&b| b == b'/').count();
+        let mut end = start + 1;
+        while end < dirs.len()
+            && dirs[end].as_str().bytes().filter(|&b| b == b'/').count() == depth
+        {
+            end += 1;
+        }
+        for chunk in dirs[start..end].chunks(6) {
+            let mut set = tokio::task::JoinSet::new();
+            for dir in chunk {
+                let fs_c = Arc::clone(&fs);
+                let dir_c = dir.clone();
+                set.spawn(async move {
+                    let _ = fs_c.mkdir(&dir_c).await;
+                });
+            }
+            while set.join_next().await.is_some() {}
+        }
+        start = end;
     }
 }

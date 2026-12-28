@@ -20,7 +20,9 @@ pub(crate) fn render_security_tab(
     cb: Rc<SettingsModalCallbacks>,
 ) -> impl IntoElement {
     let cb_exp = cb.clone();
+    let cb_exp_enc = cb.clone();
     let cb_imp = cb.clone();
+    let cb_imp_ext = cb.clone();
 
     let mut host_list = div()
         .id("kh-list")
@@ -74,9 +76,10 @@ pub(crate) fn render_security_tab(
                 .child(host_list),
         )
         .child(
-            setting_row(p, "Bookmarks backup", "JSON metadata only (zero passwords)").child(
+            setting_row(p, "Bookmarks backup", "JSON or GBE1-encrypted (zero passwords)").child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(6.0))
                     .child(pill(
                         p,
@@ -87,10 +90,24 @@ pub(crate) fn render_security_tab(
                     ))
                     .child(pill(
                         p,
+                        "set-bm-export-enc",
+                        "Export .gbe",
+                        false,
+                        move |w, cx| (cb_exp_enc.on_export_encrypted_bookmarks)(w, cx),
+                    ))
+                    .child(pill(
+                        p,
                         "set-bm-import",
-                        "Import JSON",
+                        "Import Backup",
                         false,
                         move |w, cx| (cb_imp.on_import_bookmarks)(w, cx),
+                    ))
+                    .child(pill(
+                        p,
+                        "set-bm-import-ext",
+                        "Import Client…",
+                        false,
+                        move |w, cx| (cb_imp_ext.on_import_foreign_bookmarks)(w, cx),
                     )),
             ),
         )

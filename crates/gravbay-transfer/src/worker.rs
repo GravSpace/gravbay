@@ -14,6 +14,7 @@ use tokio::fs::{self, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
+use crate::bandwidth::BandwidthLimiter;
 use crate::conflict::unique_renamed_path;
 use crate::job::{ConflictAction, ConflictDecision, Direction, PendingConflict, TransferJob};
 use crate::retry::RetryPolicy;
@@ -119,6 +120,7 @@ pub async fn run_job(
     conflict_rule: ConflictRule,
     retry: RetryPolicy,
     signal: Arc<ControlSignal>,
+    limiter: &BandwidthLimiter,
     hooks: &mut dyn WorkerHooks,
 ) -> WorkerOutcome {
     let mut offset = job.transferred_bytes;
@@ -168,19 +170,16 @@ pub async fn run_job(
                     truncate,
                     resume_state: &mut resume_state,
                 };
-                transfer_upload(&*fs, &mut ctx, &signal, hooks).await
+                transfer_upload(&*fs, &mut ctx, &signal, limiter, hooks).await
             }
             Direction::Download => {
-                transfer_download(
-                    &*fs,
-                    &local_path,
-                    &remote_path,
-                    &mut offset,
+                let mut ctx = DownloadCtx {
+                    local_path: &local_path,
+                    remote_path: &remote_path,
+                    offset: &mut offset,
                     truncate,
-                    &signal,
-                    hooks,
-                )
-                .await
+                };
+                transfer_download(&*fs, &mut ctx, &signal, limiter, hooks).await
             }
         };
         truncate = false; // Any retry after partial progress resumes from `offset`.
@@ -321,6 +320,7 @@ async fn transfer_upload(
     fs: &dyn RemoteFs,
     ctx: &mut UploadCtx<'_>,
     signal: &ControlSignal,
+    limiter: &BandwidthLimiter,
     hooks: &mut dyn WorkerHooks,
 ) -> CoreResult<Option<WorkerOutcome>> {
     let mut file = fs::File::open(ctx.local_path).await?;
@@ -368,6 +368,7 @@ async fn transfer_upload(
         if read == 0 {
             break;
         }
+        limiter.acquire(read).await;
         let write_res = match writer.as_mut() {
             Some(w) => w.write_all(&buf[..read]).await,
             None => {
@@ -401,47 +402,53 @@ async fn transfer_upload(
     Ok(None)
 }
 
+struct DownloadCtx<'a> {
+    local_path: &'a Path,
+    remote_path: &'a RemotePath,
+    offset: &'a mut u64,
+    truncate: bool,
+}
+
 async fn transfer_download(
     fs: &dyn RemoteFs,
-    local_path: &Path,
-    remote_path: &RemotePath,
-    offset: &mut u64,
-    truncate: bool,
+    ctx: &mut DownloadCtx<'_>,
     signal: &ControlSignal,
+    limiter: &BandwidthLimiter,
     hooks: &mut dyn WorkerHooks,
 ) -> CoreResult<Option<WorkerOutcome>> {
-    if let Some(parent) = local_path.parent() {
+    if let Some(parent) = ctx.local_path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).await?;
         }
     }
-    let total = fs.stat(remote_path).await?.size.unwrap_or(0);
+    let total = fs.stat(ctx.remote_path).await?.size.unwrap_or(0);
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)
-        .truncate(truncate && *offset == 0)
-        .open(local_path)
+        .truncate(ctx.truncate && *ctx.offset == 0)
+        .open(ctx.local_path)
         .await?;
-    if *offset > 0 {
-        file.seek(SeekFrom::Start(*offset)).await?;
+    if *ctx.offset > 0 {
+        file.seek(SeekFrom::Start(*ctx.offset)).await?;
     }
-    let mut reader = fs.open_read(remote_path, *offset).await?;
+    let mut reader = fs.open_read(ctx.remote_path, *ctx.offset).await?;
     loop {
-        if let Some(stopped) = check_stop(signal, *offset) {
+        if let Some(stopped) = check_stop(signal, *ctx.offset) {
             let _ = file.flush().await;
             return Ok(Some(stopped));
         }
         let chunk = match reader.as_mut() {
             Some(r) => r.read_next(CHUNK_SIZE).await?,
-            None => fs.read_chunk(remote_path, *offset, CHUNK_SIZE).await?,
+            None => fs.read_chunk(ctx.remote_path, *ctx.offset, CHUNK_SIZE).await?,
         };
         if chunk.is_empty() {
             break;
         }
         file.write_all(&chunk).await?;
         let n = chunk.len() as u64;
-        *offset = offset.saturating_add(n);
-        hooks.on_progress(n, *offset, total.max(*offset));
+        limiter.acquire(chunk.len()).await;
+        *ctx.offset = ctx.offset.saturating_add(n);
+        hooks.on_progress(n, *ctx.offset, total.max(*ctx.offset));
     }
     file.flush().await?;
     Ok(None)

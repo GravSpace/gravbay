@@ -6,18 +6,15 @@ use gpui_kit::{
 };
 
 use crate::app::{on_view, on_view_arg, GravbayApp};
-use crate::app_context_menu::{
-    build_entry_menu, build_pane_menu, weak_app, EntryPermMode, MenuCaps,
-};
-use crate::app_ops::{spawn_connect, spawn_list_dir, spawn_tree_toggle};
+use crate::app_context_menu::{build_entry_menu, build_pane_menu, weak_app, MenuCaps};
+use crate::app_ops::{spawn_list_dir, spawn_tree_toggle};
+use crate::app_toolbar::tab_perm_mode;
 use crate::components::file_list::render_file_list;
 use crate::components::folder_tree::{render_folder_tree, FolderTreeCallbacks};
 use crate::components::nav_bar::{render_nav_bar, NavBarCallbacks, NavBarProps};
-use crate::components::sidebar::{render_sidebar, SidebarCallbacks};
 use crate::components::tab_bar::{render_tab_bar, TabBarCallbacks};
-use crate::components::toolbar::{render_toolbar, ToolbarCallbacks, ToolbarProps};
 use crate::state::tree::BrowserViewMode;
-use crate::state::{ActiveModal, BookmarkDraft, TextPromptKind, Toast};
+use crate::state::ActiveModal;
 use crate::theme::Palette;
 
 impl GravbayApp {
@@ -115,156 +112,6 @@ impl GravbayApp {
         )
     }
 
-    pub(crate) fn build_sidebar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let home_active = self.tabs.active().fs.is_none();
-        let conn_states = self.tabs.bookmark_conn_states();
-        let active_pool_id = self
-            .tabs
-            .active()
-            .bookmark
-            .as_ref()
-            .and_then(|b| b.id.strip_prefix("pool:"));
-        let pools_section = crate::components::sidebar_pools::render_sidebar_pools(
-            p,
-            &self.bookmarks.config.pools,
-            active_pool_id,
-            self.bookmarks.config.pool_encryption.mode.is_enabled(),
-            crate::components::sidebar_pools::SidebarPoolsCallbacks {
-                on_new_pool: on_view(cx, |this, w, cx| {
-                    this.open_pool_modal(None, crate::state::pool::PoolModalTab::Members, w, cx);
-                }),
-                on_open_pool: on_view_arg(cx, |this, id: String, _, cx| {
-                    this.open_pool_session(&id, cx);
-                }),
-                on_edit_pool: on_view_arg(cx, |this, id: String, w, cx| {
-                    let existing = this
-                        .bookmarks
-                        .config
-                        .pools
-                        .iter()
-                        .find(|p| p.id == id)
-                        .cloned();
-                    if let Some(pool) = existing {
-                        this.open_pool_modal(
-                            Some(&pool),
-                            crate::state::pool::PoolModalTab::Members,
-                            w,
-                            cx,
-                        );
-                    }
-                }),
-            },
-        )
-        .into_any_element();
-        render_sidebar(
-            p,
-            crate::components::sidebar::SidebarProps {
-                bookmarks: &self.bookmarks.config.bookmarks,
-                selected_id: self.bookmarks.selected_id.as_deref(),
-                home_active,
-                collapse: crate::components::sidebar_helpers::SidebarCollapseState {
-                    pinned_collapsed: self.pinned_collapsed,
-                    collapsed_groups: &self.collapsed_groups,
-                },
-                conn_states: &conn_states,
-            },
-            pools_section,
-            SidebarCallbacks {
-                on_home: on_view(cx, |this, _, cx| {
-                    let prev_fs = {
-                        let tab = this.tabs.active_mut();
-                        tab.bookmark = None;
-                        tab.session_lost = false;
-                        tab.browser.clear();
-                        tab.status_text = "Ready".to_string();
-                        tab.fs.take()
-                    };
-                    if let Some(fs) = prev_fs {
-                        this.runtime.handle().spawn(async move {
-                            let _ = fs.close().await;
-                        });
-                    }
-                    this.sync_queue_session();
-                    this.close_preview(cx);
-                }),
-                on_toggle_pinned: on_view(cx, |this, _, cx| {
-                    this.pinned_collapsed = !this.pinned_collapsed;
-                    cx.notify();
-                }),
-                on_toggle_group: on_view_arg(cx, |this, group: String, _, cx| {
-                    if !this.collapsed_groups.remove(&group) {
-                        this.collapsed_groups.insert(group);
-                    }
-                    cx.notify();
-                }),
-                on_select: on_view_arg(cx, |this, id, _, cx| {
-                    this.bookmarks.selected_id = Some(id);
-                    cx.notify();
-                }),
-                on_connect: on_view_arg(cx, |this, id: String, _, cx| {
-                    this.focus_or_connect_bookmark(&id, cx);
-                }),
-                on_reconnect: on_view_arg(cx, |this, id: String, _, cx| {
-                    this.focus_or_connect_bookmark(&id, cx);
-                }),
-                on_disconnect: on_view_arg(cx, |this, id: String, _, cx| {
-                    this.disconnect_bookmark(&id, cx);
-                }),
-                on_manage_access: on_view_arg(cx, |this, id: String, w, cx| {
-                    this.open_telegram_access_for_bookmark(&id, w, cx);
-                }),
-                on_connect_new_tab: on_view_arg(cx, |this, id, _, cx| {
-                    if let Some(bm) = this
-                        .bookmarks
-                        .config
-                        .bookmarks
-                        .iter()
-                        .find(|b| b.id == id)
-                        .cloned()
-                    {
-                        this.open_new_tab(cx);
-                        spawn_connect(this, bm, cx);
-                    }
-                }),
-                on_new: on_view(cx, |this, w, cx| {
-                    this.open_bookmark_form(BookmarkDraft::empty(), w, cx);
-                }),
-                on_import_ssh: on_view(cx, |this, w, cx| {
-                    this.run_palette_action("import_ssh", w, cx);
-                }),
-                on_edit_id: on_view_arg(cx, |this, id, w, cx| {
-                    if let Some(bm) = this
-                        .bookmarks
-                        .config
-                        .bookmarks
-                        .iter()
-                        .find(|b| b.id == id)
-                        .cloned()
-                    {
-                        this.bookmarks.selected_id = Some(id);
-                        this.open_bookmark_form(BookmarkDraft::from_bookmark(&bm), w, cx);
-                    }
-                }),
-                on_duplicate_id: on_view_arg(cx, |this, id: String, _, cx| {
-                    match this.bookmarks.duplicate(&id) {
-                        Ok(Some(_)) => this.show_toast(Toast::success("Bookmark duplicated")),
-                        Ok(None) => {}
-                        Err(err) => this.show_toast(Toast::error(err.to_string())),
-                    }
-                    cx.notify();
-                }),
-                on_delete_id: on_view_arg(cx, |this, id: String, _, cx| {
-                    let _ = this.bookmarks.delete(&id);
-                    this.show_toast(Toast::info("Bookmark removed"));
-                    cx.notify();
-                }),
-                on_settings: on_view(cx, |this, _, cx| {
-                    this.open_settings_modal(crate::state::modal::SettingsTab::General, cx);
-                }),
-            },
-        )
-    }
-
     pub(crate) fn build_browser_pane(
         &self,
         p: Palette,
@@ -274,7 +121,11 @@ impl GravbayApp {
     ) -> impl IntoElement {
         let connected = self.tabs.active().fs.is_some();
         let show_hidden = self.tabs.active().browser.show_hidden;
-        let caps = tab_menu_caps(self.clipboard.is_some(), self.tabs.active().fs.as_deref());
+        let caps = tab_menu_caps(
+            self.clipboard.is_some(),
+            self.tabs.active().fs.as_deref(),
+            self.tabs.active().bookmark.as_ref().is_some_and(|b| b.read_only),
+        );
         let weak = weak_app(cx);
         let body = if !connected {
             self.build_home_dashboard(p, cx).into_any_element()
@@ -308,139 +159,6 @@ impl GravbayApp {
         }
     }
 
-    pub(crate) fn build_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = self.tabs.active();
-        let selected = tab.browser.selected_entry();
-        let can_edit = selected.is_some_and(|e| !e.is_dir());
-        let supports_write = tab
-            .fs
-            .as_ref()
-            .is_some_and(|fs| fs.capabilities().supports_write);
-        let supports_rename = tab
-            .fs
-            .as_ref()
-            .is_some_and(|fs| fs.capabilities().supports_rename);
-        let perm_mode = tab_perm_mode(tab.fs.as_deref());
-        let access = tab.fs.as_ref().and_then(|fs| fs.access_summary());
-        let access_role_label = access.as_ref().map(|a| a.role_label.clone());
-        let can_open_access = access.is_some_and(|a| !a.is_saved_messages);
-        let supports_chmod = !matches!(perm_mode, EntryPermMode::Unsupported(_));
-        let perm_tooltip = match perm_mode {
-            EntryPermMode::Posix => "Permissions (chmod)",
-            EntryPermMode::S3Acl => "Object access (ACL)",
-            EntryPermMode::Unsupported(_) => "Permissions not supported on this protocol",
-        };
-        let compact_rows = matches!(
-            self.bookmarks.config.row_density,
-            gravbay_core::RowDensity::Compact
-        );
-        render_toolbar(
-            p,
-            ToolbarProps {
-                connected: tab.fs.is_some(),
-                has_selection: selected.is_some(),
-                has_clipboard: self.clipboard.is_some(),
-                can_edit,
-                supports_write,
-                supports_rename,
-                supports_chmod,
-                perm_tooltip,
-                access_role_label,
-                can_open_access,
-                show_hidden: tab.browser.show_hidden,
-                compact_rows,
-                tree_view: tab.view_mode == BrowserViewMode::Tree,
-                queue_open: self.transfer_panel_open,
-                active_transfers: self.transfer_snapshot.summary.active_count,
-            },
-            ToolbarCallbacks {
-                on_new_folder: on_view(cx, |this, w, cx| {
-                    this.open_prompt(
-                        ActiveModal::TextPrompt {
-                            kind: TextPromptKind::NewFolder,
-                        },
-                        "Folder name",
-                        "",
-                        w,
-                        cx,
-                    );
-                }),
-                on_new_bookmark: on_view(cx, |this, w, cx| {
-                    this.open_bookmark_form(BookmarkDraft::empty(), w, cx);
-                }),
-                on_upload: on_view(cx, |this, _, cx| this.prompt_upload_files(cx)),
-                on_download: on_view(cx, |this, _, cx| this.prompt_download_selected(cx)),
-                on_edit: on_view(cx, |this, _, cx| {
-                    if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
-                        if !entry.is_dir() {
-                            this.open_preview(entry, true, cx);
-                        }
-                    }
-                }),
-                on_rename: on_view(cx, |this, w, cx| {
-                    if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
-                        this.open_prompt(
-                            ActiveModal::TextPrompt {
-                                kind: TextPromptKind::Rename { from: entry.path },
-                            },
-                            "New name",
-                            &entry.name,
-                            w,
-                            cx,
-                        );
-                    }
-                }),
-                on_chmod: on_view(cx, |this, w, cx| {
-                    if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
-                        this.open_chmod_modal(entry, w, cx);
-                    }
-                }),
-                on_copy: on_view(cx, |this, _, cx| {
-                    this.copy_selected_to_clipboard(cx);
-                }),
-                on_paste: on_view(cx, |this, _, cx| {
-                    this.paste_clipboard_here(cx);
-                }),
-                on_copy_to_tabs: on_view(cx, |this, w, cx| {
-                    this.open_copy_to_modal(None, w, cx);
-                }),
-                on_delete: on_view(cx, |this, _, cx| {
-                    if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
-                        this.modal = Some(ActiveModal::ConfirmDelete {
-                            is_dir: entry.is_dir(),
-                            path: entry.path,
-                            name: entry.name,
-                        });
-                        cx.notify();
-                    }
-                }),
-                on_open_access: on_view(cx, |this, w, cx| this.open_telegram_access_active(w, cx)),
-                on_toggle_hidden: on_view(cx, |this, _, cx| {
-                    this.tabs.active_mut().browser.toggle_hidden();
-                    cx.notify();
-                }),
-                on_toggle_sort: on_view(cx, |this, _, cx| {
-                    let col = this.tabs.active().browser.sort_column;
-                    this.tabs.active_mut().browser.toggle_sort(col);
-                    cx.notify();
-                }),
-                on_toggle_density: on_view(cx, |this, _, cx| this.toggle_row_density(cx)),
-                on_toggle_view_mode: on_view(cx, |this, _, cx| {
-                    let tab = this.tabs.active_mut();
-                    tab.view_mode = match tab.view_mode {
-                        BrowserViewMode::List => BrowserViewMode::Tree,
-                        BrowserViewMode::Tree => BrowserViewMode::List,
-                    };
-                    cx.notify();
-                }),
-                on_toggle_queue: on_view(cx, |this, _, cx| {
-                    this.transfer_panel_open = !this.transfer_panel_open;
-                    cx.notify();
-                }),
-            },
-        )
-    }
-
     pub(crate) fn build_file_list(
         &mut self,
         p: Palette,
@@ -457,7 +175,11 @@ impl GravbayApp {
         let weak = weak_app(cx);
         let tab = self.tabs.active_mut();
         let perm_mode = tab_perm_mode(tab.fs.as_deref());
-        let caps = tab_menu_caps(has_clipboard, tab.fs.as_deref());
+        let caps = tab_menu_caps(
+            has_clipboard,
+            tab.fs.as_deref(),
+            tab.bookmark.as_ref().is_some_and(|b| b.read_only),
+        );
         if tab.fs.is_some() && tab.view_mode == BrowserViewMode::Tree {
             let rows = tab.tree.flatten_visible_cached(
                 &tab.browser.entries,
@@ -535,24 +257,26 @@ impl GravbayApp {
     }
 }
 
-fn tab_menu_caps(has_clipboard: bool, fs: Option<&dyn gravbay_core::RemoteFs>) -> MenuCaps {
-    let (supports_write, supports_rename) = fs.map_or((false, false), |f| {
-        let c = f.capabilities();
-        (c.supports_write, c.supports_rename)
-    });
-    MenuCaps { has_clipboard, supports_write, supports_rename }
-}
-
-fn tab_perm_mode(fs: Option<&dyn gravbay_core::RemoteFs>) -> EntryPermMode {
-    let Some(fs) = fs else {
-        return EntryPermMode::Unsupported("offline");
-    };
-    let caps = fs.capabilities();
-    if caps.supports_chmod {
-        EntryPermMode::Posix
-    } else if caps.supports_object_acl {
-        EntryPermMode::S3Acl
-    } else {
-        EntryPermMode::Unsupported(fs.protocol_name())
+fn tab_menu_caps(
+    has_clipboard: bool,
+    fs: Option<&dyn gravbay_core::RemoteFs>,
+    read_only: bool,
+) -> MenuCaps {
+    let (supports_write, supports_rename, supports_presign, is_sftp) =
+        fs.map_or((false, false, false, false), |f| {
+            let c = f.capabilities();
+            (
+                !read_only && c.supports_write,
+                !read_only && c.supports_rename,
+                c.supports_object_acl,
+                f.protocol_name() == "SFTP",
+            )
+        });
+    MenuCaps {
+        has_clipboard,
+        supports_write,
+        supports_rename,
+        supports_presign,
+        is_sftp,
     }
 }

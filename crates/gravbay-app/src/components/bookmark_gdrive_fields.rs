@@ -7,7 +7,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled,
 };
 
-use crate::components::modal_ui::{field_row, password_field_row};
+use crate::components::modal_ui::{checkbox_card, field_row, password_field_row};
 use crate::components::UiCallback;
 use crate::icons::icon;
 use crate::theme::Palette;
@@ -114,6 +114,30 @@ fn oauth_session_card(
         )
 }
 
+fn full_access_section(
+    p: Palette,
+    full_access: bool,
+    on_toggle_full_access: UiCallback,
+) -> impl IntoElement {
+    let hint = if full_access {
+        "Full drive scope — click Re-authorize after changing (may need Google verification for public apps)"
+    } else {
+        "drive.file only sees folders created by Gravbay · enable above to read existing folders"
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(checkbox_card(
+            p,
+            "gd-full-access",
+            "Access existing Drive folders (full drive scope)",
+            full_access,
+            on_toggle_full_access,
+        ))
+        .child(div().text_size(px(10.0)).text_color(p.text_muted).child(hint))
+}
+
 /// Render OAuth configuration fields and the browser sign-in trigger for Google Drive.
 #[allow(clippy::too_many_arguments)]
 pub fn render_google_drive_fields(
@@ -123,9 +147,11 @@ pub fn render_google_drive_fields(
     root_folder: &Entity<InputState>,
     has_builtin: bool,
     use_custom_oauth: bool,
+    full_access: bool,
     signing_in: bool,
     has_refresh_token: bool,
     on_toggle_custom: UiCallback,
+    on_toggle_full_access: UiCallback,
     on_sign_in: UiCallback,
 ) -> impl IntoElement {
     let show_custom = use_custom_oauth || !has_builtin;
@@ -136,9 +162,10 @@ pub fn render_google_drive_fields(
             .child(oauth_session_card(p, signing_in, has_refresh_token, on_sign_in))
             .child(field_row(
                 p,
-                "Drive root folder name (default: gravbay)",
+                "Drive root folder (blank = gravbay, / = My Drive)",
                 root_folder,
             ))
+            .child(full_access_section(p, full_access, on_toggle_full_access))
             .child(
                 div()
                     .id("gd-toggle-custom-oauth")
@@ -200,9 +227,10 @@ pub fn render_google_drive_fields(
             ))
             .child(field_row(
                 p,
-                "Drive root folder name (default: gravbay)",
+                "Drive root folder (blank = gravbay, / = My Drive)",
                 root_folder,
             ))
+            .child(full_access_section(p, full_access, on_toggle_full_access))
             .child(oauth_session_card(p, signing_in, has_refresh_token, on_sign_in));
     }
 

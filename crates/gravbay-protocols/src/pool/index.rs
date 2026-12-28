@@ -49,6 +49,10 @@ fn split_parent_name(path: &RemotePath) -> (String, String) {
 }
 
 impl PoolIndex {
+    pub(super) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
     /// Open or create an on-disk SQLite pool index at `path`.
     pub fn open(path: &Path) -> CoreResult<Self> {
         let conn = Connection::open(path).map_err(|e| db_err("open", e))?;
@@ -70,6 +74,8 @@ impl PoolIndex {
             .execute_batch(
                 "PRAGMA journal_mode = WAL;
                  PRAGMA synchronous = NORMAL;
+                 PRAGMA cache_size = -2000;
+                 PRAGMA wal_autocheckpoint = 500;
                  CREATE TABLE IF NOT EXISTS meta (
                      key TEXT PRIMARY KEY,
                      value TEXT NOT NULL

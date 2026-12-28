@@ -22,6 +22,8 @@ pub enum ProtocolKind {
     Telegram,
     /// Google Drive cloud storage via OAuth 2.0 PKCE + Drive API v3.
     GoogleDrive,
+    /// Local filesystem directory (useful for Dual-Pane transfers and Storage Pools).
+    Local,
 }
 
 impl ProtocolKind {
@@ -32,6 +34,7 @@ impl ProtocolKind {
             Self::Sftp => 22,
             Self::Ftp | Self::Ftps => 21,
             Self::WebDav | Self::S3 | Self::Telegram | Self::GoogleDrive => 443,
+            Self::Local => 0,
         }
     }
 
@@ -46,6 +49,7 @@ impl ProtocolKind {
             Self::S3 => "S3",
             Self::Telegram => "Telegram",
             Self::GoogleDrive => "Google Drive",
+            Self::Local => "Local",
         }
     }
 }
@@ -105,9 +109,12 @@ pub enum AuthMethod {
     GoogleDrive {
         /// OAuth 2.0 Client ID from Google Cloud Console.
         client_id: String,
-        /// Drive root folder name created/synced by Gravbay (default `"gravbay"`).
+        /// Drive root folder path synced by Gravbay (default `"gravbay"`; `"/"` opens My Drive root).
         #[serde(default = "default_gdrive_folder")]
         root_folder: String,
+        /// Request full `drive` scope to read pre-existing folders created outside Gravbay.
+        #[serde(default)]
+        full_access: bool,
     },
 }
 
@@ -154,6 +161,21 @@ pub struct Bookmark {
     /// Use implicit FTPS from byte 0 (also enabled automatically on port 990).
     #[serde(default)]
     pub implicit_tls: bool,
+    /// User-pinned favorite remote folder paths for quick jumping (`N2`).
+    #[serde(default)]
+    pub pinned_paths: Vec<String>,
+    /// Block mutating actions (write/upload/rename/delete/chmod) in the UI (`N11`).
+    #[serde(default)]
+    pub read_only: bool,
+    /// Optional environment tag (`"prod"`, `"staging"`, `"dev"`) shown in the toolbar (`N11`).
+    #[serde(default)]
+    pub env_tag: Option<String>,
+    /// Optional ID of another SSH bookmark used as a `ProxyJump` bastion host (`N10`).
+    #[serde(default)]
+    pub jump_bookmark_id: Option<String>,
+    /// Encrypt uploaded file payloads client-side with `GBE1` (passphrase in OS keychain, `N12`).
+    #[serde(default)]
+    pub encrypt_files: bool,
 }
 
 impl Bookmark {
@@ -183,6 +205,11 @@ impl Bookmark {
             force_path_style: false,
             use_tls: None,
             implicit_tls: false,
+            pinned_paths: Vec::new(),
+            read_only: false,
+            env_tag: None,
+            jump_bookmark_id: None,
+            encrypt_files: false,
         }
     }
 

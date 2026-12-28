@@ -474,6 +474,10 @@ impl RemoteFs for TelegramClient {
         Ok(())
     }
 
+    async fn search(&self, query: &str, limit: usize) -> CoreResult<Vec<RemoteEntry>> {
+        super::index_search::search_cached_files(&self.db_path, query, limit)
+    }
+
     async fn close(&self) -> CoreResult<()> {
         self.alive.store(false, Ordering::Release);
         let idx = self.index.lock().await.clone();

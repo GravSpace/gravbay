@@ -17,9 +17,9 @@ use crate::components::bookmark_modal::BookmarkFormInputs;
 use crate::components::preview_panel::{render_preview_panel, PreviewPanelCallbacks};
 use crate::components::status_bar::render_status_bar;
 use crate::components::toast::render_toast;
-use crate::components::transfer_panel::{render_transfer_panel, TransferPanelCallbacks};
+use crate::components::transfer_filter::TransferFilter;
 use crate::components::{ArgCallback, UiCallback};
-use crate::motion::{animate_fade_slide, animate_pane_switch};
+use crate::motion::animate_pane_switch;
 use crate::remote_edit::RemoteEditManager;
 use crate::runtime::TokioRuntime;
 use crate::state::{
@@ -60,6 +60,10 @@ pub struct GravbayApp {
     pub(crate) transfer_queue: TransferQueue,
     pub(crate) transfer_snapshot: QueueSnapshot,
     pub(crate) transfer_panel_open: bool,
+    pub(crate) transfer_filter: TransferFilter,
+    pub(crate) filter_open: bool,
+    pub(crate) filter_input: Option<Entity<InputState>>,
+    pub(crate) filter_sub: Option<Subscription>,
     pub(crate) conflict_apply_all: bool,
     pub(crate) prompt_input: Option<Entity<InputState>>,
     pub(crate) bm_inputs: Option<BookmarkFormInputs>,
@@ -82,6 +86,10 @@ pub struct GravbayApp {
     pub(crate) chmod_sub: Option<Subscription>,
     pub(crate) copy_inputs: std::collections::HashMap<u64, Entity<InputState>>,
     pub(crate) copy_subs: Vec<Subscription>,
+    pub(crate) batch_rename_inputs: Option<crate::app_batch_rename::BatchRenameInputs>,
+    pub(crate) recent_paths: Vec<(String, String)>,
+    pub(crate) dual_pane_open: bool,
+    pub(crate) dual_tab_id: Option<u64>,
     pub(crate) picker_search_input: Option<Entity<InputState>>,
     pub(crate) picker_search_sub: Option<Subscription>,
     pub(crate) tab_switch_seq: u64,
@@ -92,6 +100,7 @@ pub struct GravbayApp {
 
 impl Drop for GravbayApp {
     fn drop(&mut self) {
+        self.transfer_queue.flush_state_now();
         self.clear_preview_temp();
     }
 }
@@ -113,6 +122,7 @@ impl GravbayApp {
             RetryPolicy::default(),
             state_path,
         );
+        transfer_queue.set_bandwidth_limit_kbps(bookmarks.config.max_bandwidth_kbps);
         let transfer_snapshot = transfer_queue.snapshot();
         let browser_focus = cx.focus_handle();
         window.focus(&browser_focus, cx);
@@ -131,6 +141,10 @@ impl GravbayApp {
             transfer_queue,
             transfer_snapshot,
             transfer_panel_open: false,
+            transfer_filter: TransferFilter::default(),
+            filter_open: false,
+            filter_input: None,
+            filter_sub: None,
             conflict_apply_all: false,
             prompt_input: None,
             bm_inputs: None,
@@ -152,6 +166,10 @@ impl GravbayApp {
             chmod_sub: None,
             copy_inputs: std::collections::HashMap::new(),
             copy_subs: Vec::new(),
+            batch_rename_inputs: None,
+            recent_paths: Vec::new(),
+            dual_pane_open: false,
+            dual_tab_id: None,
             picker_search_input: None,
             picker_search_sub: None,
             tab_switch_seq: 0,
@@ -197,6 +215,12 @@ impl GravbayApp {
             "new_pool" => {
                 self.open_pool_modal(None, crate::state::pool::PoolModalTab::Members, w, cx);
             }
+            "batch_rename" => self.open_batch_rename_modal(w, cx),
+            "format_preview" => self.format_active_preview(w, cx),
+            "open_ssh_terminal" => self.open_ssh_terminal_active(cx),
+            "ping_all" => self.ping_all_bookmarks(cx),
+            "toggle_dual_pane" => self.toggle_dual_pane(cx),
+            "folder_sync" => self.open_folder_sync_modal(cx),
             "import_ssh" => match self.bookmarks.import_ssh_config() {
                 Ok(n) => self.show_toast(Toast::success(format!("Imported {n} SSH host(s)"))),
                 Err(err) => self.show_toast(Toast::error(err.to_string())),
@@ -361,10 +385,12 @@ impl Render for GravbayApp {
         let item_count = tab.browser.visible_indices.len();
         let connected = tab.fs.is_some();
 
+        let quota = tab.quota;
         let status = render_status_bar(
             p,
             item_count,
             connected,
+            quota.as_ref(),
             &self.transfer_snapshot.summary,
             &status_text,
             self.transfer_panel_open,
@@ -376,60 +402,27 @@ impl Render for GravbayApp {
                 cx.notify();
             }),
         );
-        let transfer_panel = self.transfer_panel_open.then(|| {
-            let panel = render_transfer_panel(
-                p,
-                &self.transfer_snapshot,
-                reduce,
-                TransferPanelCallbacks {
-                    on_pause: on_view_arg(cx, |this, id, _, cx| {
-                        this.transfer_queue.pause(id);
-                        cx.notify();
-                    }),
-                    on_resume: on_view_arg(cx, |this, id, _, cx| {
-                        this.transfer_queue.resume(id);
-                        cx.notify();
-                    }),
-                    on_retry: on_view_arg(cx, |this, id, _, cx| {
-                        this.transfer_queue.retry(id);
-                        cx.notify();
-                    }),
-                    on_cancel: on_view_arg(cx, |this, id, _, cx| {
-                        this.transfer_queue.cancel(id);
-                        cx.notify();
-                    }),
-                    on_clear: on_view(cx, |this, _, cx| {
-                        this.transfer_queue.clear_completed();
-                        cx.notify();
-                    }),
-                    on_clear_failed: on_view(cx, |this, _, cx| {
-                        this.transfer_queue.clear_failed();
-                        cx.notify();
-                    }),
-                    on_remove: on_view_arg(cx, |this, id, _, cx| {
-                        this.transfer_queue.remove_job(id);
-                        cx.notify();
-                    }),
-                    on_collapse: on_view(cx, |this, _, cx| {
-                        this.transfer_panel_open = false;
-                        cx.notify();
-                    }),
-                },
-            );
-            animate_fade_slide(
-                div().w_full().child(panel),
-                "transfer-drawer",
-                160,
-                8.0,
-                reduce,
-            )
-        });
+        let transfer_panel = self.build_transfer_panel(p, reduce, cx);
 
+        let pinned_bar = self.build_pinned_paths_bar(p, cx);
+        let list_with_filter = {
+            let mut col = div().flex_1().min_h(px(0.0)).flex().flex_col();
+            if let Some(pin) = pinned_bar {
+                col = col.child(pin);
+            }
+            if let Some(bar) = self.build_filter_bar(p, cx) {
+                col = col.child(bar);
+            }
+            col.child(file_list).into_any_element()
+        };
         let mut content_row = div()
             .flex_1()
             .min_h(px(0.0))
             .flex()
-            .child(self.build_browser_pane(p, toolbar, file_list, cx));
+            .child(self.build_browser_pane(p, toolbar, list_with_filter, cx));
+        if let Some(dual_el) = self.build_dual_pane_slot(p, cx) {
+            content_row = content_row.child(dual_el);
+        }
         if let Some(preview_el) = self.build_preview_slot(p, cx) {
             content_row = content_row.child(preview_el);
         }

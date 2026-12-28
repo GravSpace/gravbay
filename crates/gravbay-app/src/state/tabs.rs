@@ -52,6 +52,7 @@ pub struct SessionTab {
     pub tree: FolderTreeState,
     pub view_mode: BrowserViewMode,
     pub status_text: String,
+    pub quota: Option<gravbay_core::StorageQuota>,
 }
 
 impl SessionTab {
@@ -65,6 +66,7 @@ impl SessionTab {
             tree: FolderTreeState::default(),
             view_mode: BrowserViewMode::List,
             status_text: "Ready".to_string(),
+            quota: None,
         }
     }
 
@@ -122,6 +124,10 @@ impl TabManager {
         } else {
             &mut self.tabs[0]
         }
+    }
+
+    pub fn by_id(&self, id: u64) -> Option<&SessionTab> {
+        self.tabs.iter().find(|t| t.id == id)
     }
 
     pub fn by_id_mut(&mut self, id: u64) -> Option<&mut SessionTab> {

@@ -260,6 +260,57 @@ pub(crate) async fn upload_all(
     Ok(())
 }
 
+/// Stream a file directly from `src_fs` to `dst_fs` with a bounded 256 KB buffer.
+pub(crate) async fn stream_copy(
+    src_fs: &dyn RemoteFs,
+    src: &RemotePath,
+    dst_fs: &dyn RemoteFs,
+    dst: &RemotePath,
+) -> CoreResult<u64> {
+    let mut reader = src_fs.open_read(src, 0).await?;
+    let mut writer = dst_fs.open_write(dst, 0, true).await?;
+    let mut read_offset = 0_u64;
+    let mut write_offset = 0_u64;
+
+    loop {
+        let chunk = match reader.as_mut() {
+            Some(r) => r.read_next(CHUNK_SIZE).await,
+            None => src_fs.read_chunk(src, read_offset, CHUNK_SIZE).await,
+        };
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(err) => {
+                if let Some(w) = writer.take() {
+                    let _ = w.abort().await;
+                }
+                return Err(err);
+            }
+        };
+        if chunk.is_empty() {
+            break;
+        }
+        read_offset = read_offset.saturating_add(chunk.len() as u64);
+        let res = match writer.as_mut() {
+            Some(w) => w.write_all(&chunk).await,
+            None => dst_fs.write_chunk(dst, write_offset, &chunk).await,
+        };
+        if let Err(err) = res {
+            if let Some(w) = writer.take() {
+                let _ = w.abort().await;
+            }
+            return Err(err);
+        }
+        write_offset = write_offset.saturating_add(chunk.len() as u64);
+    }
+
+    if let Some(w) = writer {
+        w.finish().await?;
+    } else if write_offset == 0 {
+        dst_fs.write_chunk(dst, 0, &[]).await?;
+    }
+    Ok(write_offset)
+}
+
 fn is_relevant_event(event: &Event, target_name: Option<&std::ffi::OsStr>) -> bool {
     let relevant_kind = matches!(
         event.kind,

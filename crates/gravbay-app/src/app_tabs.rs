@@ -20,6 +20,9 @@ impl GravbayApp {
             .map(|bm| crate::reconnect::make_reconnect_factory(bm, Arc::clone(&self.host_keys)));
         self.transfer_queue.set_session(bookmark_id, fs);
         self.transfer_queue.set_reconnect_factory(factory);
+        crate::app_transfers::set_session_monitor_active(
+            self.tabs.tabs().iter().any(|t| t.fs.is_some()),
+        );
     }
 
     pub(crate) fn open_new_tab(&mut self, cx: &mut Context<Self>) {

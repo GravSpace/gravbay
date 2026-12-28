@@ -1,123 +1,44 @@
 //! Amazon S3 and S3-compatible `RemoteFs` implementation using `aws-sdk-s3`.
 
 use async_trait::async_trait;
-use aws_credential_types::Credentials;
-use aws_sdk_s3::config::{BehaviorVersion, Region};
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client;
 use chrono::{DateTime, Utc};
 use gravbay_core::{
-    AuthMethod, Bookmark, CoreError, CoreResult, EntryKind, FsCapabilities, Permissions,
-    RemoteEntry, RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString,
+    Bookmark, CoreError, CoreResult, EntryKind, FsCapabilities, Permissions, RemoteEntry,
+    RemoteFs, RemotePath, RemoteReader, RemoteWriter, SecretString,
 };
 
 use super::acl::{apply_object_acl, fetch_object_acl};
+use super::connect::build_s3_client;
 use super::error::{is_invalid_range, map_s3_err};
 use super::keys::{copy_source, key_to_path, path_to_key, path_to_prefix};
 use super::multipart::S3Writer;
-use super::ops::{presign_s3_get, remove_s3_recursive, search_s3_dirs};
+use super::ops::{
+    copy_s3_prefix_parallel, presign_s3_get, remove_s3_recursive, search_s3_dirs,
+};
 use super::reader::S3Reader;
+use super::root::{
+    attach_bucket_prefix, list_all_buckets, list_all_keys, require_bucket_and_path,
+    resolve_bucket_and_path,
+};
 
 /// Async S3 / S3-compatible client (AWS, MinIO, Cloudflare R2, Wasabi, B2).
+///
+/// When `bucket` is `None`, `/` lists all accessible buckets and `/<bucket>/...` routes inside.
 pub struct S3Client {
     client: Client,
-    bucket: String,
+    bucket: Option<String>,
 }
 
 impl S3Client {
-    /// Build an S3 client from bookmark settings and verify bucket access.
+    /// Build an S3 client from bookmark settings and verify bucket (or root) access.
     pub async fn connect(bookmark: &Bookmark, secret: Option<&SecretString>) -> CoreResult<Self> {
-        let bucket = bookmark
-            .bucket
-            .as_deref()
-            .map(str::trim)
-            .filter(|b| !b.is_empty())
-            .ok_or_else(|| CoreError::Config {
-                message: "S3 bookmark requires a bucket name".to_string(),
-            })?
-            .to_string();
-
-        let access_key = match &bookmark.auth {
-            AuthMethod::S3AccessKey { access_key_id } => access_key_id.trim(),
-            _ => bookmark.username.trim(),
-        };
-        let secret_key = secret.map(|s| s.expose_secret()).unwrap_or("");
-        let creds = Credentials::new(access_key, secret_key, None, None, "gravbay-keyring");
-
-        let region = bookmark
-            .region
-            .as_deref()
-            .map(str::trim)
-            .filter(|r| !r.is_empty())
-            .unwrap_or("us-east-1")
-            .to_string();
-
-        let mut cfg = aws_sdk_s3::config::Builder::new()
-            .behavior_version(BehaviorVersion::latest())
-            .region(Region::new(region))
-            .credentials_provider(creds)
-            .force_path_style(bookmark.force_path_style);
-
-        let endpoint = bookmark
-            .endpoint
-            .as_deref()
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                let host = bookmark.host.trim();
-                (!host.is_empty()).then(|| {
-                    if host.starts_with("http://") || host.starts_with("https://") {
-                        host.to_string()
-                    } else {
-                        let scheme = if bookmark.tls_enabled() {
-                            "https"
-                        } else {
-                            "http"
-                        };
-                        format!("{scheme}://{host}:{}", bookmark.port)
-                    }
-                })
-            });
-        if let Some(ep) = endpoint {
-            cfg = cfg.endpoint_url(ep);
-        }
-
-        let client = Client::from_conf(cfg.build());
+        let (client, bucket) = build_s3_client(bookmark, secret);
         let s3 = Self { client, bucket };
-        // Verify credentials and bucket reachability without requiring ListBuckets.
+        // Verify credentials: list buckets in root mode, or root prefix when pinned.
         let _ = s3.list(&RemotePath::root()).await?;
         Ok(s3)
-    }
-
-    async fn list_all_keys(&self, prefix: &str) -> CoreResult<Vec<String>> {
-        let mut keys = Vec::new();
-        let mut token: Option<String> = None;
-        loop {
-            let mut req = self
-                .client
-                .list_objects_v2()
-                .bucket(&self.bucket)
-                .prefix(prefix);
-            if let Some(tok) = token.take() {
-                req = req.continuation_token(tok);
-            }
-            let out = req.send().await.map_err(|e| map_s3_err(&self.bucket, e))?;
-            for obj in out.contents() {
-                if let Some(k) = obj.key() {
-                    keys.push(k.to_string());
-                }
-            }
-            if out.is_truncated() == Some(true) {
-                match out.next_continuation_token() {
-                    Some(next) if !next.is_empty() => token = Some(next.to_string()),
-                    _ => break,
-                }
-            } else {
-                break;
-            }
-        }
-        Ok(keys)
     }
 }
 
@@ -143,7 +64,10 @@ impl RemoteFs for S3Client {
     }
 
     async fn list(&self, path: &RemotePath) -> CoreResult<Vec<RemoteEntry>> {
-        let prefix = path_to_prefix(path);
+        let Some((bucket, inner)) = resolve_bucket_and_path(self.bucket.as_deref(), path)? else {
+            return list_all_buckets(&self.client).await;
+        };
+        let prefix = path_to_prefix(&inner);
         let mut entries = Vec::new();
         let mut token: Option<String> = None;
 
@@ -151,7 +75,7 @@ impl RemoteFs for S3Client {
             let mut req = self
                 .client
                 .list_objects_v2()
-                .bucket(&self.bucket)
+                .bucket(&bucket)
                 .prefix(&prefix)
                 .delimiter("/");
             if let Some(tok) = token.take() {
@@ -162,16 +86,17 @@ impl RemoteFs for S3Client {
             for cp in out.common_prefixes() {
                 if let Some(p) = cp.prefix() {
                     if let Some(rp) = key_to_path(p) {
-                        if rp == *path
+                        let full = attach_bucket_prefix(&bucket, self.bucket.as_deref(), rp);
+                        if full == *path
                             || entries
                                 .iter()
-                                .any(|e: &RemoteEntry| e.is_dir() && e.path == rp)
+                                .any(|e: &RemoteEntry| e.is_dir() && e.path == full)
                         {
                             continue;
                         }
                         entries.push(RemoteEntry {
-                            name: rp.file_name().to_string(),
-                            path: rp,
+                            name: full.file_name().to_string(),
+                            path: full,
                             kind: EntryKind::Directory,
                             size: None,
                             modified: None,
@@ -187,12 +112,13 @@ impl RemoteFs for S3Client {
                     continue;
                 }
                 if let Some(rp) = key_to_path(key) {
+                    let full = attach_bucket_prefix(&bucket, self.bucket.as_deref(), rp);
                     let modified = obj.last_modified().and_then(|dt| {
                         DateTime::<Utc>::from_timestamp(dt.secs(), dt.subsec_nanos())
                     });
                     entries.push(RemoteEntry {
-                        name: rp.file_name().to_string(),
-                        path: rp,
+                        name: full.file_name().to_string(),
+                        path: full,
                         kind: EntryKind::File,
                         size: obj.size().and_then(|s| u64::try_from(s).ok()),
                         modified,
@@ -215,7 +141,7 @@ impl RemoteFs for S3Client {
     }
 
     async fn stat(&self, path: &RemotePath) -> CoreResult<RemoteEntry> {
-        if path.as_str() == "/" {
+        if path.is_root() {
             return Ok(RemoteEntry {
                 path: RemotePath::root(),
                 name: "/".to_string(),
@@ -226,11 +152,23 @@ impl RemoteFs for S3Client {
                 owner: None,
             });
         }
-        let key = path_to_key(path);
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "stat")?;
+        if inner.is_root() {
+            return Ok(RemoteEntry {
+                name: bucket,
+                path: path.clone(),
+                kind: EntryKind::Directory,
+                size: None,
+                modified: None,
+                permissions: None,
+                owner: None,
+            });
+        }
+        let key = path_to_key(&inner);
         match self
             .client
             .head_object()
-            .bucket(&self.bucket)
+            .bucket(&bucket)
             .key(&key)
             .send()
             .await
@@ -250,11 +188,11 @@ impl RemoteFs for S3Client {
                 })
             }
             Err(_) => {
-                let prefix = path_to_prefix(path);
+                let prefix = path_to_prefix(&inner);
                 let out = self
                     .client
                     .list_objects_v2()
-                    .bucket(&self.bucket)
+                    .bucket(&bucket)
                     .prefix(&prefix)
                     .max_keys(1)
                     .send()
@@ -283,10 +221,20 @@ impl RemoteFs for S3Client {
     }
 
     async fn mkdir(&self, path: &RemotePath) -> CoreResult<()> {
-        let marker = path_to_prefix(path);
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "mkdir")?;
+        if inner.is_root() {
+            self.client
+                .create_bucket()
+                .bucket(&bucket)
+                .send()
+                .await
+                .map_err(|e| map_s3_err(path.as_str(), e))?;
+            return Ok(());
+        }
+        let marker = path_to_prefix(&inner);
         self.client
             .put_object()
-            .bucket(&self.bucket)
+            .bucket(&bucket)
             .key(marker)
             .body(ByteStream::from_static(b""))
             .send()
@@ -296,37 +244,36 @@ impl RemoteFs for S3Client {
     }
 
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> CoreResult<()> {
-        let from_key = path_to_key(from);
-        let to_key = path_to_key(to);
+        let (from_b, from_inner) =
+            require_bucket_and_path(self.bucket.as_deref(), from, "rename")?;
+        let (to_b, to_inner) = require_bucket_and_path(self.bucket.as_deref(), to, "rename")?;
+        if from_b != to_b {
+            return Err(CoreError::Unsupported {
+                operation: "cross-bucket rename",
+                protocol: "S3",
+            });
+        }
+        let from_key = path_to_key(&from_inner);
+        let to_key = path_to_key(&to_inner);
         let entry = self.stat(from).await?;
         if entry.is_dir() {
-            let from_prefix = path_to_prefix(from);
-            let to_prefix = path_to_prefix(to);
-            for key in self.list_all_keys(&from_prefix).await? {
-                let suffix = key.strip_prefix(&from_prefix).unwrap_or(&key);
-                let dest_key = format!("{to_prefix}{suffix}");
-                self.client
-                    .copy_object()
-                    .bucket(&self.bucket)
-                    .copy_source(copy_source(&self.bucket, &key))
-                    .key(&dest_key)
-                    .send()
-                    .await
-                    .map_err(|e| map_s3_err(&key, e))?;
-            }
+            let from_prefix = path_to_prefix(&from_inner);
+            let to_prefix = path_to_prefix(&to_inner);
+            let keys = list_all_keys(&self.client, &from_b, &from_prefix).await?;
+            copy_s3_prefix_parallel(&self.client, &from_b, &from_prefix, &to_prefix, keys).await?;
             self.remove(from, true).await
         } else {
             self.client
                 .copy_object()
-                .bucket(&self.bucket)
-                .copy_source(copy_source(&self.bucket, &from_key))
+                .bucket(&from_b)
+                .copy_source(copy_source(&from_b, &from_key))
                 .key(&to_key)
                 .send()
                 .await
                 .map_err(|e| map_s3_err(from.as_str(), e))?;
             self.client
                 .delete_object()
-                .bucket(&self.bucket)
+                .bucket(&from_b)
                 .key(&from_key)
                 .send()
                 .await
@@ -336,19 +283,35 @@ impl RemoteFs for S3Client {
     }
 
     async fn remove(&self, path: &RemotePath, recursive: bool) -> CoreResult<()> {
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "remove")?;
+        if inner.is_root() {
+            if recursive {
+                let keys = list_all_keys(&self.client, &bucket, "").await?;
+                if !keys.is_empty() {
+                    remove_s3_recursive(&self.client, &bucket, &inner, keys).await?;
+                }
+            }
+            self.client
+                .delete_bucket()
+                .bucket(&bucket)
+                .send()
+                .await
+                .map_err(|e| map_s3_err(path.as_str(), e))?;
+            return Ok(());
+        }
         let entry = self.stat(path).await?;
         if entry.is_dir() && recursive {
-            let keys = self.list_all_keys(&path_to_prefix(path)).await?;
-            remove_s3_recursive(&self.client, &self.bucket, path, keys).await
+            let keys = list_all_keys(&self.client, &bucket, &path_to_prefix(&inner)).await?;
+            remove_s3_recursive(&self.client, &bucket, &inner, keys).await
         } else {
             let key = if entry.is_dir() {
-                path_to_prefix(path)
+                path_to_prefix(&inner)
             } else {
-                path_to_key(path)
+                path_to_key(&inner)
             };
             self.client
                 .delete_object()
-                .bucket(&self.bucket)
+                .bucket(&bucket)
                 .key(key)
                 .send()
                 .await
@@ -365,15 +328,18 @@ impl RemoteFs for S3Client {
     }
 
     async fn get_object_acl(&self, path: &RemotePath) -> CoreResult<Option<String>> {
-        fetch_object_acl(&self.client, &self.bucket, path).await
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "get ACL")?;
+        fetch_object_acl(&self.client, &bucket, &inner).await
     }
 
     async fn set_object_acl(&self, path: &RemotePath, acl: &str) -> CoreResult<()> {
-        apply_object_acl(&self.client, &self.bucket, path, acl).await
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "set ACL")?;
+        apply_object_acl(&self.client, &bucket, &inner, acl).await
     }
 
     async fn presign_get(&self, path: &RemotePath, ttl_secs: u64) -> CoreResult<String> {
-        presign_s3_get(&self.client, &self.bucket, path, ttl_secs).await
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "presign")?;
+        presign_s3_get(&self.client, &bucket, &inner, ttl_secs).await
     }
 
     async fn search_dirs(
@@ -382,19 +348,34 @@ impl RemoteFs for S3Client {
         query: &str,
         limit: usize,
     ) -> CoreResult<Vec<RemotePath>> {
-        search_s3_dirs(&self.client, &self.bucket, base, query, limit).await
+        let Some((bucket, inner)) = resolve_bucket_and_path(self.bucket.as_deref(), base)? else {
+            let q = query.trim().to_ascii_lowercase();
+            return Ok(list_all_buckets(&self.client)
+                .await?
+                .into_iter()
+                .filter(|b| q.is_empty() || b.name.to_ascii_lowercase().contains(&q))
+                .take(limit)
+                .map(|b| b.path)
+                .collect());
+        };
+        let found = search_s3_dirs(&self.client, &bucket, &inner, query, limit).await?;
+        Ok(found
+            .into_iter()
+            .map(|p| attach_bucket_prefix(&bucket, self.bucket.as_deref(), p))
+            .collect())
     }
 
     async fn read_chunk(&self, path: &RemotePath, offset: u64, len: usize) -> CoreResult<Vec<u8>> {
         if len == 0 {
             return Ok(Vec::new());
         }
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "read")?;
         let end = offset.saturating_add(len.saturating_sub(1) as u64);
         let resp = match self
             .client
             .get_object()
-            .bucket(&self.bucket)
-            .key(path_to_key(path))
+            .bucket(&bucket)
+            .key(path_to_key(&inner))
             .range(format!("bytes={offset}-{end}"))
             .send()
             .await
@@ -420,10 +401,11 @@ impl RemoteFs for S3Client {
                 protocol: "S3",
             });
         }
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "write")?;
         self.client
             .put_object()
-            .bucket(&self.bucket)
-            .key(path_to_key(path))
+            .bucket(&bucket)
+            .key(path_to_key(&inner))
             .body(ByteStream::from(data.to_vec()))
             .send()
             .await
@@ -436,7 +418,8 @@ impl RemoteFs for S3Client {
         path: &RemotePath,
         offset: u64,
     ) -> CoreResult<Option<Box<dyn RemoteReader>>> {
-        let reader = S3Reader::open(&self.client, &self.bucket, path, offset).await?;
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "read")?;
+        let reader = S3Reader::open(&self.client, &bucket, &inner, offset).await?;
         Ok(Some(Box::new(reader)))
     }
 
@@ -452,10 +435,11 @@ impl RemoteFs for S3Client {
                 protocol: "S3",
             });
         }
+        let (bucket, inner) = require_bucket_and_path(self.bucket.as_deref(), path, "write")?;
         Ok(Some(Box::new(S3Writer::new(
             self.client.clone(),
-            self.bucket.clone(),
-            path_to_key(path),
+            bucket,
+            path_to_key(&inner),
         ))))
     }
 
@@ -468,10 +452,12 @@ impl RemoteFs for S3Client {
     ) -> CoreResult<Option<Box<dyn RemoteWriter>>> {
         if let Some(state) = resume {
             if state.completed_bytes() == offset {
+                let (bucket, inner) =
+                    require_bucket_and_path(self.bucket.as_deref(), path, "write")?;
                 return Ok(Some(Box::new(S3Writer::resume(
                     self.client.clone(),
-                    self.bucket.clone(),
-                    path_to_key(path),
+                    bucket,
+                    path_to_key(&inner),
                     state,
                 ))));
             }
@@ -480,11 +466,15 @@ impl RemoteFs for S3Client {
     }
 
     async fn abort_multipart_upload(&self, path: &RemotePath, upload_id: &str) -> CoreResult<()> {
+        let Ok((bucket, inner)) = require_bucket_and_path(self.bucket.as_deref(), path, "abort")
+        else {
+            return Ok(());
+        };
         let _ = self
             .client
             .abort_multipart_upload()
-            .bucket(&self.bucket)
-            .key(path_to_key(path))
+            .bucket(&bucket)
+            .key(path_to_key(&inner))
             .upload_id(upload_id)
             .send()
             .await;

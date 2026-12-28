@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui_kit::Context;
 use gravbay_core::{CredentialStore, SecretString};
 use gravbay_protocols::googledrive::{
-    build_authorize_url, exchange_code_for_tokens, generate_pkce, resolve_oauth_client,
-    run_loopback_callback,
+    build_authorize_url_for, exchange_code_for_tokens, generate_pkce, resolve_oauth_client,
+    run_loopback_callback_for,
 };
 use serde::Serialize;
 
@@ -64,6 +64,7 @@ impl GravbayApp {
         if let Some(ActiveModal::BookmarkForm(d)) = self.modal.as_mut() {
             d.gd_signing_in = true;
         }
+        let full_access = draft.gd_full_access;
         let bookmark_key_opt = draft.id.as_ref().map(|id| format!("googledrive:{id}"));
         let rt_handle = self.runtime.handle().clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
@@ -78,13 +79,18 @@ impl GravbayApp {
                     .map_err(|e| format!("failed to read callback port: {e}"))?
                     .port();
                 let redirect_uri = format!("http://127.0.0.1:{port}");
-                let auth_url = build_authorize_url(&oauth.client_id, &redirect_uri, &pkce);
+                let auth_url =
+                    build_authorize_url_for(&oauth.client_id, &redirect_uri, &pkce, full_access);
                 let _ = open::that(&auth_url);
 
-                let code =
-                    run_loopback_callback(listener, &pkce.state, Duration::from_secs(180))
-                        .await
-                        .map_err(|e| e.to_string())?;
+                let code = run_loopback_callback_for(
+                    listener,
+                    &pkce.state,
+                    Duration::from_secs(180),
+                    full_access,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
                 let http = reqwest::Client::builder()
                     .timeout(Duration::from_secs(30))
                     .build()

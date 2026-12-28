@@ -21,12 +21,24 @@ pub fn bookmark_subtitle(bm: &Bookmark) -> String {
     let proto = bm.protocol.display_name();
     match bm.protocol {
         ProtocolKind::S3 => {
-            let bucket = bm.bucket.as_deref().unwrap_or(&bm.host);
+            let bucket = bm
+                .bucket
+                .as_deref()
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or("All buckets");
             if let Some(region) = bm.region.as_deref().filter(|r| !r.is_empty()) {
                 format!("{proto} · {bucket} · {region}")
             } else {
                 format!("{proto} · {bucket}")
             }
+        }
+        ProtocolKind::Local => {
+            let path = bm
+                .initial_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or("~");
+            format!("{proto} · {path}")
         }
         ProtocolKind::Telegram => {
             let (target, encrypted) = match bm.auth {
@@ -177,10 +189,12 @@ pub(crate) fn build_bookmark_menu(
     let id_tab = id.clone();
     let id_edit = id.clone();
     let id_dup = id.clone();
+    let id_enc = id.clone();
     let id_del = id;
     let c2 = cb.clone();
     let c3 = cb.clone();
     let c4 = cb.clone();
+    let c_enc = cb.clone();
     let c5 = cb;
     menu.item(m3_menu_item(
         p,
@@ -209,6 +223,15 @@ pub(crate) fn build_bookmark_menu(
         false,
         false,
         move |_, w, cx| (c4.on_duplicate_id)(id_dup.clone(), w, cx),
+    ))
+    .item(m3_menu_item(
+        p,
+        IconName::Shield,
+        "Encrypt via Pool",
+        None,
+        false,
+        false,
+        move |_, w, cx| (c_enc.on_encrypt_pool_id)(id_enc.clone(), w, cx),
     ))
     .separator()
     .item(m3_menu_item(

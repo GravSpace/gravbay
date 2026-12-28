@@ -22,7 +22,8 @@ fn username_placeholder(kind: ProtocolKind) -> &'static str {
 
 fn base_path_placeholder(kind: ProtocolKind) -> &'static str {
     match kind {
-        ProtocolKind::GoogleDrive => "gravbay",
+        ProtocolKind::GoogleDrive => "gravbay (or / for My Drive)",
+        ProtocolKind::Local => "~/Documents",
         _ => "/dav",
     }
 }
@@ -42,7 +43,7 @@ impl GravbayApp {
             username: create_input(w, cx, username_placeholder(draft.protocol), &draft.username),
             key_path: create_input(w, cx, "~/.ssh/id_ed25519", &draft.key_path),
             password: create_input(w, cx, "Stored in OS keychain", ""),
-            bucket: create_input(w, cx, "my-bucket", &draft.bucket),
+            bucket: create_input(w, cx, "Leave blank for all buckets", &draft.bucket),
             region: create_input(w, cx, "us-east-1", &draft.region),
             endpoint: create_input(w, cx, "http://127.0.0.1:9000", &draft.endpoint),
             base_path: create_input(w, cx, base_path_placeholder(draft.protocol), &draft.base_path),
@@ -101,7 +102,7 @@ impl GravbayApp {
                 return;
             }
         };
-        if draft.protocol == ProtocolKind::Telegram && draft.encrypt_files {
+        if draft.encrypt_files && draft.protocol != ProtocolKind::Local {
             let enc_key = bookmark.encryption_keychain_key();
             if !draft.enc_passphrase.is_empty() {
                 if let Err(err) =
@@ -188,11 +189,22 @@ impl GravbayApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let inputs = self.bm_inputs.as_ref()?;
+        let ssh_jump_options: Vec<(String, String)> = self
+            .bookmarks
+            .config
+            .bookmarks
+            .iter()
+            .filter(|b| {
+                b.protocol == ProtocolKind::Sftp && draft.id.as_deref() != Some(b.id.as_str())
+            })
+            .map(|b| (b.id.clone(), b.name.clone()))
+            .collect();
         Some(
             render_bookmark_modal(
                 p,
                 draft,
                 inputs,
+                &ssh_jump_options,
                 self.bookmarks.config.reduce_motion,
                 BookmarkModalCallbacks {
                     on_protocol: on_view_arg(cx, |this, kind: ProtocolKind, w, cx| {
@@ -213,6 +225,58 @@ impl GravbayApp {
                         }
                         cx.notify();
                     }),
+                    on_preset: on_view_arg(
+                        cx,
+                        |this,
+                         preset: crate::components::bookmark_proto_bar::ProviderPreset,
+                         w,
+                         cx| {
+                            let (ep, region, path_style, base_path, use_tls, port) =
+                                preset.defaults();
+                            if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                                if d.protocol == ProtocolKind::S3 {
+                                    d.force_path_style = path_style;
+                                    d.region = region.to_string();
+                                    d.endpoint = ep.to_string();
+                                } else {
+                                    d.use_tls = Some(use_tls);
+                                    d.base_path = base_path.to_string();
+                                    d.port = port.to_string();
+                                    if !ep.is_empty() {
+                                        d.host = ep.to_string();
+                                    }
+                                }
+                                d.test_state = TestConnState::Idle;
+                            }
+                            if let Some(inputs) = this.bm_inputs.as_ref() {
+                                if matches!(
+                                    this.modal,
+                                    Some(ActiveModal::BookmarkForm(ref d))
+                                        if d.protocol == ProtocolKind::WebDav
+                                ) {
+                                    if !ep.is_empty() {
+                                        inputs.host.update(cx, |s, cx| s.set_value(ep, w, cx));
+                                    }
+                                } else if !ep.is_empty() {
+                                    inputs.endpoint.update(cx, |s, cx| s.set_value(ep, w, cx));
+                                } else {
+                                    inputs.endpoint.update(cx, |s, cx| s.set_value("", w, cx));
+                                }
+                                if !region.is_empty() {
+                                    inputs
+                                        .region
+                                        .update(cx, |s, cx| s.set_value(region, w, cx));
+                                }
+                                if !base_path.is_empty() {
+                                    inputs
+                                        .base_path
+                                        .update(cx, |s, cx| s.set_value(base_path, w, cx));
+                                }
+                                inputs.port.update(cx, |s, cx| s.set_value(port, w, cx));
+                            }
+                            cx.notify();
+                        },
+                    ),
                     on_auth_mode: on_view_arg(cx, |this, mode, _, cx| {
                         if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
                             d.auth_mode = mode;
@@ -253,6 +317,32 @@ impl GravbayApp {
                     on_toggle_encrypt: on_view(cx, |this, _, cx| {
                         if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
                             d.encrypt_files = !d.encrypt_files;
+                            d.test_state = TestConnState::Idle;
+                            cx.notify();
+                        }
+                    }),
+                    on_toggle_encrypt_generic: on_view(cx, |this, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.encrypt_files = !d.encrypt_files;
+                            d.test_state = TestConnState::Idle;
+                            cx.notify();
+                        }
+                    }),
+                    on_env_tag: on_view_arg(cx, |this, tag: Option<String>, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.env_tag = tag;
+                            cx.notify();
+                        }
+                    }),
+                    on_toggle_read_only: on_view(cx, |this, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.read_only = !d.read_only;
+                            cx.notify();
+                        }
+                    }),
+                    on_jump_bookmark: on_view_arg(cx, |this, jid: Option<String>, _, cx| {
+                        if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {
+                            d.jump_bookmark_id = jid;
                             d.test_state = TestConnState::Idle;
                             cx.notify();
                         }
@@ -299,6 +389,22 @@ impl GravbayApp {
                             d.gd_use_custom_oauth = !d.gd_use_custom_oauth;
                             cx.notify();
                         }
+                    }),
+                    on_toggle_google_full_access: on_view(cx, |this, _, cx| {
+                        let needs_reauth = if let Some(ActiveModal::BookmarkForm(d)) =
+                            this.modal.as_mut()
+                        {
+                            d.gd_full_access = !d.gd_full_access;
+                            d.gd_has_token
+                        } else {
+                            false
+                        };
+                        if needs_reauth {
+                            this.show_toast(Toast::info(
+                                "Access scope changed — click Re-authorize to apply",
+                            ));
+                        }
+                        cx.notify();
                     }),
                     on_google_sign_in: on_view(cx, |this, _, cx| {
                         this.start_google_drive_signin(cx);

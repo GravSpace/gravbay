@@ -8,6 +8,9 @@ use gpui_kit::{
 };
 use gravbay_core::ProtocolKind;
 
+use crate::components::bookmark_proto_bar::{
+    render_protocol_selector, render_provider_presets, ProviderPreset,
+};
 use crate::components::chrome_ui::m3_tooltip_owned;
 use crate::components::modal_ui::{
     checkbox_card, dialog_btn, field_row, label_text, modal_shell, modal_shell_svg,
@@ -41,75 +44,40 @@ pub struct BookmarkFormInputs {
 /// Actions emitted by the bookmark modal.
 pub struct BookmarkModalCallbacks {
     pub on_protocol: ArgCallback<ProtocolKind>,
+    pub on_preset: ArgCallback<ProviderPreset>,
     pub on_auth_mode: ArgCallback<&'static str>,
     pub on_toggle_tls: UiCallback,
     pub on_toggle_path_style: UiCallback,
     pub on_tg_target: ArgCallback<gravbay_core::TelegramTarget>,
     pub on_toggle_encrypt: UiCallback,
+    pub on_toggle_encrypt_generic: UiCallback,
     pub on_toggle_topics: UiCallback,
+    pub on_env_tag: ArgCallback<Option<String>>,
+    pub on_toggle_read_only: UiCallback,
+    pub on_jump_bookmark: ArgCallback<Option<String>>,
     pub on_import_bundle: UiCallback,
     pub on_toggle_google_custom: UiCallback,
+    pub on_toggle_google_full_access: UiCallback,
     pub on_google_sign_in: UiCallback,
     pub on_test: UiCallback,
     pub on_save: UiCallback,
     pub on_cancel: UiCallback,
 }
 
-const PROTOCOLS: [ProtocolKind; 7] = [
-    ProtocolKind::Sftp,
-    ProtocolKind::Ftp,
-    ProtocolKind::Ftps,
-    ProtocolKind::WebDav,
-    ProtocolKind::S3,
-    ProtocolKind::Telegram,
-    ProtocolKind::GoogleDrive,
-];
-
-/// Render the centered bookmark editor dialog with monochrome obsidian segmented controls.
+/// Render the centered bookmark editor dialog with grouped protocol selector and presets.
 pub fn render_bookmark_modal(
     p: Palette,
     draft: &BookmarkDraft,
     inputs: &BookmarkFormInputs,
+    ssh_jump_options: &[(String, String)],
     reduce_motion: bool,
     cb: BookmarkModalCallbacks,
 ) -> impl IntoElement {
-    let proto_cb = std::rc::Rc::new(cb.on_protocol);
-    let mut proto_items = div().w_full().flex().items_center().gap(px(2.0));
-    for kind in PROTOCOLS {
-        let active = draft.protocol == kind;
-        let cb_c = proto_cb.clone();
-        proto_items = proto_items.child(segmented_item(
-            p,
-            match kind {
-                ProtocolKind::Sftp => "proto-sftp",
-                ProtocolKind::Ftp => "proto-ftp",
-                ProtocolKind::Ftps => "proto-ftps",
-                ProtocolKind::WebDav => "proto-webdav",
-                ProtocolKind::S3 => "proto-s3",
-                ProtocolKind::Telegram => "proto-telegram",
-                ProtocolKind::GoogleDrive => "proto-gdrive",
-            },
-            match kind {
-                ProtocolKind::GoogleDrive => "GDrive",
-                other => other.display_name(),
-            },
-            active,
-            move |w, cx| cb_c(kind, w, cx),
-        ));
-    }
-
     let mut form = div()
         .flex()
         .flex_col()
         .gap(px(12.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .child(label_text(p, "Protocol"))
-                .child(segmented_track(p, proto_items)),
-        )
+        .child(render_protocol_selector(p, draft.protocol, cb.on_protocol))
         .child(
             div()
                 .flex()
@@ -147,18 +115,30 @@ pub fn render_bookmark_modal(
                 &inputs.base_path,
                 gravbay_protocols::googledrive::has_builtin_oauth_client(),
                 draft.gd_use_custom_oauth,
+                draft.gd_full_access,
                 draft.gd_signing_in,
                 draft.gd_has_token,
                 cb.on_toggle_google_custom,
+                cb.on_toggle_google_full_access,
                 cb.on_google_sign_in,
             ),
         ),
+        ProtocolKind::Local => form.child(field_row(
+            p,
+            "Local folder path (blank = home directory)",
+            &inputs.base_path,
+        )),
         ProtocolKind::S3 => form
+            .child(render_provider_presets(p, ProtocolKind::S3, cb.on_preset))
             .child(
                 div()
                     .flex()
                     .gap(px(10.0))
-                    .child(div().flex_1().child(field_row(p, "Bucket", &inputs.bucket)))
+                    .child(div().flex_1().child(field_row(
+                        p,
+                        "Bucket (blank = all buckets)",
+                        &inputs.bucket,
+                    )))
                     .child(
                         div()
                             .w(px(150.0))
@@ -184,6 +164,11 @@ pub fn render_bookmark_modal(
                 cb.on_toggle_path_style,
             )),
         ProtocolKind::WebDav => form
+            .child(render_provider_presets(
+                p,
+                ProtocolKind::WebDav,
+                cb.on_preset,
+            ))
             .child(host_port_row(p, &inputs.host, &inputs.port))
             .child(field_row(p, "Base path (optional)", &inputs.base_path))
             .child(field_row(p, "Username", &inputs.username))
@@ -266,6 +251,20 @@ pub fn render_bookmark_modal(
             f
         }
     };
+    let form = form.child(
+        crate::components::bookmark_advanced::render_bookmark_advanced(
+            p,
+            draft,
+            &inputs.enc_passphrase,
+            ssh_jump_options,
+            crate::components::bookmark_advanced::BookmarkAdvancedCallbacks {
+                on_env_tag: cb.on_env_tag,
+                on_toggle_read_only: cb.on_toggle_read_only,
+                on_jump_bookmark: cb.on_jump_bookmark,
+                on_toggle_encrypt: cb.on_toggle_encrypt_generic,
+            },
+        ),
+    );
 
     let (title, subtitle) = if draft.id.is_some() {
         (
@@ -387,7 +386,6 @@ fn render_test_button(
             )
         }
     };
-
     let mut row = div().flex().items_center().gap(px(8.0)).child(btn);
     if let Some(b) = badge {
         row = row.child(b);

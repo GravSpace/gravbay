@@ -2,10 +2,12 @@
 
 mod acl;
 mod client;
+mod connect;
 mod error;
 mod keys;
 mod multipart;
 mod ops;
 mod reader;
+mod root;
 
 pub use client::S3Client;

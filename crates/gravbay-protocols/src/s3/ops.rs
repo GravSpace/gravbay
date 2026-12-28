@@ -10,7 +10,55 @@ use aws_sdk_s3::Client;
 use gravbay_core::{CoreError, CoreResult, RemotePath};
 
 use super::error::map_s3_err;
-use super::keys::{key_to_path, path_to_key, path_to_prefix};
+use super::keys::{copy_source, key_to_path, path_to_key, path_to_prefix};
+
+const MAX_PARALLEL_COPIES: usize = 8;
+
+/// Copy all S3 objects under `from_prefix` to `to_prefix` with bounded concurrency.
+pub(crate) async fn copy_s3_prefix_parallel(
+    client: &Client,
+    bucket: &str,
+    from_prefix: &str,
+    to_prefix: &str,
+    keys: Vec<String>,
+) -> CoreResult<()> {
+    let mut set = tokio::task::JoinSet::new();
+    for key in keys {
+        if set.len() >= MAX_PARALLEL_COPIES {
+            await_copy_task(&mut set).await?;
+        }
+        let suffix = key.strip_prefix(from_prefix).unwrap_or(&key);
+        let dest_key = format!("{to_prefix}{suffix}");
+        let client_c = client.clone();
+        let bucket_c = bucket.to_string();
+        let source = copy_source(bucket, &key);
+        set.spawn(async move {
+            client_c
+                .copy_object()
+                .bucket(&bucket_c)
+                .copy_source(source)
+                .key(&dest_key)
+                .send()
+                .await
+                .map_err(|e| map_s3_err(&key, e))?;
+            Ok::<(), CoreError>(())
+        });
+    }
+    while !set.is_empty() {
+        await_copy_task(&mut set).await?;
+    }
+    Ok(())
+}
+
+async fn await_copy_task(set: &mut tokio::task::JoinSet<CoreResult<()>>) -> CoreResult<()> {
+    match set.join_next().await {
+        Some(Ok(res)) => res,
+        Some(Err(err)) => Err(CoreError::Connection {
+            message: format!("S3 copy task failed: {err}"),
+        }),
+        None => Ok(()),
+    }
+}
 
 const MAX_SEARCH_SCANNED_KEYS: usize = 5_000;
 const MIN_PRESIGN_TTL_SECS: u64 = 60;

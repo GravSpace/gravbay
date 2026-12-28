@@ -16,8 +16,19 @@ use super::api::{
     DRIVE_FILES_URL,
 };
 use super::auth::{refresh_access_token, resolve_oauth_client};
+use super::root_path::resolve_root_folder;
 use super::transfer::{DriveReader, DriveWriter};
 use super::GoogleOAuthCredentials;
+
+const MAX_DIR_CACHE_ENTRIES: usize = 2_048;
+
+fn cache_dir_id(cache: &mut HashMap<String, String>, root_id: &str, path: String, id: String) {
+    if !cache.contains_key(&path) && cache.len() >= MAX_DIR_CACHE_ENTRIES {
+        cache.clear();
+        cache.insert("/".to_string(), root_id.to_string());
+    }
+    cache.insert(path, id);
+}
 
 struct TokenState {
     access_token: String,
@@ -42,6 +53,7 @@ impl GoogleDriveClient {
         let AuthMethod::GoogleDrive {
             client_id,
             root_folder,
+            ..
         } = &bookmark.auth
         else {
             return Err(CoreError::Config {
@@ -57,13 +69,7 @@ impl GoogleDriveClient {
                 reason: "not signed in; open the bookmark and click Sign in with Google"
                     .to_string(),
             })?;
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(20))
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|e| CoreError::Connection {
-                message: format!("failed to build HTTP client: {e}"),
-            })?;
+        let http = crate::http::shared_client()?;
         let oauth = resolve_oauth_client(client_id, creds.client_secret.as_ref())?;
         let tok = refresh_access_token(
             &http,
@@ -72,17 +78,7 @@ impl GoogleDriveClient {
             &refresh,
         )
         .await?;
-        let folder_name = if root_folder.trim().is_empty() {
-            "gravbay"
-        } else {
-            root_folder.trim()
-        };
-        let root_id = match find_child(&http, &tok.access_token, "root", folder_name, true).await? {
-            Some(f) => f.id,
-            None => create_folder(&http, &tok.access_token, "root", folder_name)
-                .await?
-                .id,
-        };
+        let root_id = resolve_root_folder(&http, &tok.access_token, root_folder).await?;
         let mut cache = HashMap::new();
         cache.insert("/".to_string(), root_id.clone());
         Ok(Self {
@@ -149,10 +145,8 @@ impl GoogleDriveClient {
                     path: built.clone(),
                 })?;
             if found.is_folder() {
-                self.dir_cache
-                    .write()
-                    .await
-                    .insert(built.clone(), found.id.clone());
+                let mut cache = self.dir_cache.write().await;
+                cache_dir_id(&mut cache, &self.root_folder_id, built.clone(), found.id.clone());
             }
             cur_id = found.id;
         }
@@ -205,7 +199,7 @@ impl RemoteFs for GoogleDriveClient {
             let fid = f.id.clone();
             if let Ok(entry) = f.into_entry(path) {
                 if is_dir {
-                    cache.insert(entry.path.as_str().to_string(), fid);
+                    cache_dir_id(&mut cache, &self.root_folder_id, entry.path.as_str().to_string(), fid);
                 }
                 out.push(entry);
             }
@@ -246,10 +240,8 @@ impl RemoteFs for GoogleDriveClient {
             return Ok(());
         }
         let created = create_folder(&self.http, &token, &parent_id, &name).await?;
-        self.dir_cache
-            .write()
-            .await
-            .insert(path.as_str().to_string(), created.id);
+        let mut cache = self.dir_cache.write().await;
+        cache_dir_id(&mut cache, &self.root_folder_id, path.as_str().to_string(), created.id);
         Ok(())
     }
 
@@ -278,11 +270,9 @@ impl RemoteFs for GoogleDriveClient {
             let body = resp.text().await.unwrap_or_default();
             return Err(map_http_err("rename", status, &body));
         }
-        self.dir_cache.write().await.clear();
-        self.dir_cache
-            .write()
-            .await
-            .insert("/".to_string(), self.root_folder_id.clone());
+        let mut cache = self.dir_cache.write().await;
+        cache.clear();
+        cache.insert("/".to_string(), self.root_folder_id.clone());
         Ok(())
     }
 
@@ -428,5 +418,26 @@ impl RemoteFs for GoogleDriveClient {
     async fn close(&self) -> CoreResult<()> {
         self.connected.store(false, Ordering::SeqCst);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dir_cache_is_bounded_and_preserves_root() {
+        let mut cache = HashMap::new();
+        cache.insert("/".to_string(), "root-id".to_string());
+        for i in 0..MAX_DIR_CACHE_ENTRIES + 5 {
+            cache_dir_id(
+                &mut cache,
+                "root-id",
+                format!("/folder-{i}"),
+                format!("id-{i}"),
+            );
+        }
+        assert!(cache.len() <= MAX_DIR_CACHE_ENTRIES);
+        assert_eq!(cache.get("/").map(String::as_str), Some("root-id"));
     }
 }

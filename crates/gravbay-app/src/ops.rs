@@ -6,7 +6,7 @@ use gravbay_core::{
     Bookmark, CoreError, CoreResult, CredentialStore, HostKeyStore, Permissions, ProtocolKind,
     RemoteEntry, RemoteFs, RemotePath, SecretString,
 };
-use gravbay_protocols::connect;
+use gravbay_protocols::connect_with_options;
 use tokio::sync::Mutex;
 
 use crate::keyring_store::KeyringStore;
@@ -32,16 +32,40 @@ pub struct ConnectedSession {
     pub entries: Vec<RemoteEntry>,
 }
 
-/// Connect to a bookmark using secrets from the OS keychain and `known_hosts` store.
-pub async fn connect_and_list(
+/// Connect to a bookmark with optional `ProxyJump` bastion bookmark (`N10`) and `GBE1` encryption (`N12`).
+pub async fn connect_and_list_with_jump(
     bookmark: Bookmark,
+    jump_bookmark: Option<Bookmark>,
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> CoreResult<ConnectedSession> {
     let secret = lookup_connect_secret(&bookmark)?;
-    let fs = connect(&bookmark, secret.as_ref(), host_keys).await?;
-    let home = match &bookmark.initial_path {
-        Some(raw) if !raw.trim().is_empty() => RemotePath::parse(raw)?,
-        _ => fs.home_dir().await.unwrap_or_else(|_| RemotePath::root()),
+    let jump_secret = match &jump_bookmark {
+        Some(jb) => lookup_connect_secret(jb).ok().flatten(),
+        None => None,
+    };
+    let enc_pass = if bookmark.encrypt_files && bookmark.protocol != ProtocolKind::Telegram {
+        KeyringStore.get_secret(&bookmark.encryption_keychain_key())?
+    } else {
+        None
+    };
+    let jump_arg = jump_bookmark
+        .as_ref()
+        .map(|jb| (jb, jump_secret.as_ref()));
+    let fs = connect_with_options(
+        &bookmark,
+        secret.as_ref(),
+        host_keys,
+        jump_arg,
+        enc_pass.as_ref(),
+    )
+    .await?;
+    let home = if bookmark.protocol == ProtocolKind::GoogleDrive {
+        RemotePath::root()
+    } else {
+        match &bookmark.initial_path {
+            Some(raw) if !raw.trim().is_empty() => RemotePath::parse(raw)?,
+            _ => fs.home_dir().await.unwrap_or_else(|_| RemotePath::root()),
+        }
     };
     let entries = fs.list(&home).await?;
     Ok(ConnectedSession {
@@ -52,12 +76,13 @@ pub async fn connect_and_list(
     })
 }
 
-/// Test a bookmark connection and close immediately after listing home/root.
-pub async fn test_connection(
+/// Test a bookmark connection honoring optional `ProxyJump` bastion and `GBE1` encryption (`V1`).
+pub async fn test_connection_with_jump(
     bookmark: Bookmark,
+    jump_bookmark: Option<Bookmark>,
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> CoreResult<usize> {
-    let session = connect_and_list(bookmark, host_keys).await?;
+    let session = connect_and_list_with_jump(bookmark, jump_bookmark, host_keys).await?;
     let count = session.entries.len();
     let _ = session.fs.close().await;
     Ok(count)
@@ -141,4 +166,51 @@ pub async fn set_acl_and_refresh(
 ) -> CoreResult<Vec<RemoteEntry>> {
     fs.set_object_acl(&target, &acl).await?;
     fs.list(&parent).await
+}
+
+#[cfg(test)]
+mod tests {
+    use gravbay_core::{AuthMethod, ProtocolKind};
+
+    use crate::state::BookmarkDraft;
+
+    #[test]
+    fn gdrive_bookmark_roundtrip_clears_initial_path_and_preserves_root_and_scope() {
+        let mut draft = BookmarkDraft::empty();
+        draft.name = "My Drive".to_string();
+        draft.protocol = ProtocolKind::GoogleDrive;
+        draft.gd_use_custom_oauth = true;
+        draft.username = "123.apps.googleusercontent.com".to_string();
+        draft.base_path = "/".to_string();
+        draft.gd_full_access = true;
+
+        let bm = draft.to_bookmark().expect("valid gdrive bookmark");
+        assert_eq!(bm.initial_path, None);
+        assert!(matches!(
+            &bm.auth,
+            AuthMethod::GoogleDrive {
+                root_folder,
+                full_access: true,
+                ..
+            } if root_folder == "/"
+        ));
+
+        let reopened = BookmarkDraft::from_bookmark(&bm);
+        assert_eq!(reopened.base_path, "/");
+        assert!(reopened.gd_full_access);
+    }
+
+    #[test]
+    fn gdrive_legacy_auth_json_defaults_full_access_false() {
+        let raw = r#"{"type":"google_drive","client_id":"abc","root_folder":"Backups"}"#;
+        let auth: AuthMethod = serde_json::from_str(raw).expect("legacy auth deserializes");
+        assert!(matches!(
+            auth,
+            AuthMethod::GoogleDrive {
+                root_folder,
+                full_access: false,
+                ..
+            } if root_folder == "Backups"
+        ));
+    }
 }

@@ -1,7 +1,7 @@
 //! WebDAV `PROPFIND` XML parser and URL path percent-encoding helpers.
 
 use chrono::{DateTime, Utc};
-use gravbay_core::{CoreError, CoreResult, EntryKind, RemoteEntry, RemotePath};
+use gravbay_core::{CoreError, CoreResult, EntryKind, RemoteEntry, RemotePath, StorageQuota};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
@@ -215,6 +215,68 @@ fn hex_char(n: u8) -> char {
     }
 }
 
+/// Extract optional RFC 4331 WebDAV storage quota (`quota-used-bytes`, `quota-available-bytes`).
+pub fn parse_quota_multistatus(xml: &str) -> CoreResult<Option<StorageQuota>> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+
+    let mut buf = Vec::new();
+    let mut active_tag: Option<QuotaTag> = None;
+    let mut used: Option<u64> = None;
+    let mut available: Option<u64> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                active_tag = match e.local_name().as_ref() {
+                    b"quota-used-bytes" => Some(QuotaTag::Used),
+                    b"quota-available-bytes" => Some(QuotaTag::Available),
+                    _ => None,
+                };
+            }
+            Ok(Event::Text(t)) => {
+                if let Some(tag) = active_tag {
+                    let parsed = std::str::from_utf8(t.as_ref())
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u64>().ok());
+                    match tag {
+                        QuotaTag::Used if used.is_none() => used = parsed,
+                        QuotaTag::Available if available.is_none() => available = parsed,
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Event::End(_)) => active_tag = None,
+            Ok(Event::Eof) => break,
+            Err(err) => {
+                return Err(CoreError::Connection {
+                    message: format!("invalid WebDAV quota XML: {err}"),
+                });
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if used.is_none() && available.is_none() {
+        return Ok(None);
+    }
+    let limit_bytes = match (used, available) {
+        (Some(u), Some(a)) => Some(u.saturating_add(a)),
+        _ => None,
+    };
+    Ok(Some(StorageQuota {
+        used_bytes: used,
+        limit_bytes,
+    }))
+}
+
+#[derive(Clone, Copy)]
+enum QuotaTag {
+    Used,
+    Available,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +323,25 @@ mod tests {
         let encoded = encode_path(&path);
         assert_eq!(encoded, "/my%20folder/file%20%231.txt");
         assert_eq!(percent_decode(&encoded), "/my folder/file #1.txt");
+    }
+
+    #[test]
+    fn parses_webdav_quota_properties() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:">
+          <D:response>
+            <D:href>/</D:href>
+            <D:propstat><D:prop>
+              <D:quota-used-bytes>1000</D:quota-used-bytes>
+              <D:quota-available-bytes>4000</D:quota-available-bytes>
+            </D:prop></D:propstat>
+          </D:response>
+        </D:multistatus>"#;
+        let q = parse_quota_multistatus(xml).expect("parses").expect("quota");
+        assert_eq!(q.used_bytes, Some(1000));
+        assert_eq!(q.limit_bytes, Some(5000));
+
+        let empty = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/</D:href></D:response></D:multistatus>"#;
+        assert!(parse_quota_multistatus(empty).expect("parses").is_none());
     }
 }

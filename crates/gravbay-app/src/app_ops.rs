@@ -25,10 +25,18 @@ pub(crate) fn spawn_connect(
     }
     cx.notify();
 
+    let jump_bm = bookmark.jump_bookmark_id.as_deref().and_then(|jid| {
+        app.bookmarks
+            .config
+            .bookmarks
+            .iter()
+            .find(|b| b.id == jid)
+            .cloned()
+    });
     let bm_for_err = bookmark.clone();
     cx.spawn(async move |this, cx| {
         let result = rt
-            .spawn(ops::connect_and_list(bookmark, host_keys))
+            .spawn(ops::connect_and_list_with_jump(bookmark, jump_bm, host_keys))
             .await
             .map_err(|err| CoreError::Connection {
                 message: err.to_string(),
@@ -37,17 +45,20 @@ pub(crate) fn spawn_connect(
 
         let _ = this.update(cx, |app, cx| match result {
             Ok(session) => {
+                let quota_fs = Arc::clone(&session.fs);
                 if let Some(tab) = app.tabs.by_id_mut(tab_id) {
                     tab.status_text = format!("Connected: {}", session.bookmark.name);
                     tab.bookmark = Some(session.bookmark);
                     tab.fs = Some(session.fs);
                     tab.session_lost = false;
+                    tab.quota = None;
                     tab.tree.clear();
                     tab.browser.set_folder(session.home, session.entries, true);
                 }
                 if app.tabs.active_id() == tab_id {
                     app.sync_queue_session();
                 }
+                spawn_fetch_quota(app, tab_id, quota_fs, cx);
                 app.show_toast(Toast::success("Connected to remote host"));
                 cx.notify();
             }
@@ -108,6 +119,27 @@ pub(crate) fn spawn_connect(
     .detach();
 }
 
+fn spawn_fetch_quota(
+    app: &GravbayApp,
+    tab_id: u64,
+    fs: Arc<dyn gravbay_core::RemoteFs>,
+    cx: &mut Context<GravbayApp>,
+) {
+    let rt = app.runtime.handle().clone();
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(quota))) = rt.spawn(async move { fs.storage_quota().await }).await else {
+            return;
+        };
+        let _ = this.update(cx, |app, cx| {
+            if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                tab.quota = Some(quota);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
 pub(crate) fn spawn_test_connection(
     app: &mut GravbayApp,
     bookmark: Bookmark,
@@ -129,6 +161,14 @@ pub(crate) fn spawn_test_connection(
             return;
         }
     }
+    let jump_bm = bookmark.jump_bookmark_id.as_deref().and_then(|jid| {
+        app.bookmarks
+            .config
+            .bookmarks
+            .iter()
+            .find(|b| b.id == jid)
+            .cloned()
+    });
     let rt = app.runtime.handle().clone();
     let host_keys = Arc::clone(&app.host_keys);
     let tab_id = app.tabs.active_id();
@@ -137,7 +177,7 @@ pub(crate) fn spawn_test_connection(
 
     cx.spawn(async move |this, cx| {
         let result = rt
-            .spawn(ops::test_connection(bookmark, host_keys))
+            .spawn(ops::test_connection_with_jump(bookmark, jump_bm, host_keys))
             .await
             .map_err(|err| CoreError::Connection {
                 message: err.to_string(),
@@ -182,6 +222,9 @@ pub(crate) fn spawn_list_dir(
         return;
     };
     let bookmark = app.tabs.active().bookmark.clone();
+    if let Some(bm) = bookmark.as_ref() {
+        app.record_recent_path(&bm.name, path.as_str());
+    }
     let host_keys = Arc::clone(&app.host_keys);
     let rt = app.runtime.handle().clone();
     {

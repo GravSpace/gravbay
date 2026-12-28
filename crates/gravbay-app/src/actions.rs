@@ -6,6 +6,7 @@ actions!(
     gravbay,
     [
         ToggleCommandPalette,
+        FocusFilter,
         ToggleHiddenFiles,
         RefreshDir,
         NewFolder,
@@ -40,6 +41,7 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
     let platform = vec![
         KeyBinding::new("cmd-shift-p", ToggleCommandPalette, None),
         KeyBinding::new("cmd-k", ToggleCommandPalette, None),
+        KeyBinding::new("cmd-f", FocusFilter, None),
         KeyBinding::new("cmd-shift-h", ToggleHiddenFiles, None),
         KeyBinding::new("cmd-r", RefreshDir, None),
         KeyBinding::new("cmd-shift-n", NewFolder, None),
@@ -60,6 +62,7 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
     let platform = vec![
         KeyBinding::new("ctrl-shift-p", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-k", ToggleCommandPalette, None),
+        KeyBinding::new("ctrl-f", FocusFilter, None),
         KeyBinding::new("ctrl-shift-h", ToggleHiddenFiles, None),
         KeyBinding::new("ctrl-r", RefreshDir, None),
         KeyBinding::new("ctrl-shift-n", NewFolder, None),

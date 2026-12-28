@@ -131,9 +131,24 @@ impl GravbayApp {
                     let _ = this.bookmarks.save();
                     cx.notify();
                 }),
+                on_bandwidth_limit: on_view_arg(cx, |this, kbps: Option<u64>, _, cx| {
+                    this.set_bandwidth_limit_kbps(kbps, cx);
+                }),
                 on_conflict_rule: on_view_arg(cx, |this, rule, _, cx| {
                     this.bookmarks.config.default_conflict_rule = rule;
                     this.transfer_queue.set_default_conflict_rule(rule);
+                    let _ = this.bookmarks.save();
+                    cx.notify();
+                }),
+                on_toggle_notify: on_view(cx, |this, _, cx| {
+                    let next = !this.bookmarks.config.notify_on_complete;
+                    this.bookmarks.config.notify_on_complete = next;
+                    let _ = this.bookmarks.save();
+                    cx.notify();
+                }),
+                on_toggle_verify_sha256: on_view(cx, |this, _, cx| {
+                    let next = !this.bookmarks.config.verify_sha256;
+                    this.bookmarks.config.verify_sha256 = next;
                     let _ = this.bookmarks.save();
                     cx.notify();
                 }),
@@ -143,8 +158,14 @@ impl GravbayApp {
                 on_export_bookmarks: on_view(cx, |this, _, cx| {
                     this.export_bookmarks_json(cx);
                 }),
+                on_export_encrypted_bookmarks: on_view(cx, |this, w, cx| {
+                    this.prompt_export_gbe_passphrase(w, cx);
+                }),
                 on_import_bookmarks: on_view(cx, |this, _, cx| {
                     this.import_bookmarks_json(cx);
+                }),
+                on_import_foreign_bookmarks: on_view(cx, |this, _, cx| {
+                    this.import_foreign_bookmarks_dialog(cx);
                 }),
                 on_close: on_view(cx, |this, _, cx| {
                     this.modal = None;
@@ -184,18 +205,26 @@ impl GravbayApp {
             groups: self.bookmarks.config.groups.clone(),
             bookmarks: self.bookmarks.config.bookmarks.clone(),
         };
+        let rt = self.runtime.handle().clone();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else {
                 return;
             };
-            let res = serde_json::to_string_pretty(&doc)
-                .map_err(|e| format!("serialize failed: {e}"))
-                .and_then(|s| std::fs::write(&path, s).map_err(|e| format!("write failed: {e}")));
+            let count = doc.bookmarks.len();
+            let res = rt
+                .spawn_blocking(move || {
+                    serde_json::to_string_pretty(&doc)
+                        .map_err(|e| format!("serialize failed: {e}"))
+                        .and_then(|s| {
+                            std::fs::write(&path, s).map_err(|e| format!("write failed: {e}"))
+                        })
+                })
+                .await
+                .unwrap_or_else(|e| Err(format!("export task failed: {e}")));
             let _ = this.update(cx, |app, cx| {
                 match res {
                     Ok(()) => app.show_toast(Toast::success(format!(
-                        "Exported {} bookmark(s)",
-                        doc.bookmarks.len()
+                        "Exported {count} bookmark(s)"
                     ))),
                     Err(err) => app.show_toast(Toast::error(err)),
                 }
@@ -210,8 +239,9 @@ impl GravbayApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Gravbay bookmarks JSON file".into()),
+            prompt: Some("Select Gravbay bookmarks backup (.json or .gbe)".into()),
         });
+        let rt = self.runtime.handle().clone();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
                 return;
@@ -219,12 +249,43 @@ impl GravbayApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let parsed = std::fs::read_to_string(&path)
-                .map_err(|e| format!("read failed: {e}"))
-                .and_then(|s| {
-                    serde_json::from_str::<BookmarkExport>(&s)
-                        .map_err(|e| format!("invalid bookmarks JSON: {e}"))
+            let path_read = path.clone();
+            let bytes = match rt.spawn_blocking(move || std::fs::read(&path_read)).await {
+                Ok(Ok(b)) => b,
+                Ok(Err(e)) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(Toast::error(format!("read failed: {e}")));
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.show_toast(Toast::error(format!("import task failed: {e}")));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if gravbay_protocols::bookmark_io::is_gbe1_backup(&bytes) {
+                let _ = this.update_in(cx, |app, w, cx| {
+                    app.open_prompt(
+                        crate::state::ActiveModal::TextPrompt {
+                            kind: crate::state::TextPromptKind::ImportGbePassphrase { path },
+                        },
+                        "Enter backup passphrase",
+                        "",
+                        w,
+                        cx,
+                    );
                 });
+                return;
+            }
+            let parsed = Self::decode_backup_bytes(&bytes, None).map(|doc| BookmarkExport {
+                version: doc.version,
+                groups: doc.groups,
+                bookmarks: doc.bookmarks,
+            });
             let _ = this.update(cx, |app, cx| {
                 match parsed {
                     Ok(doc) => {

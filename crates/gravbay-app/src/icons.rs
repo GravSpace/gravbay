@@ -150,6 +150,7 @@ pub fn protocol_icon(kind: ProtocolKind) -> IconName {
         ProtocolKind::Ftp => IconName::Database,
         ProtocolKind::Telegram => IconName::Send,
         ProtocolKind::GoogleDrive => IconName::Globe,
+        ProtocolKind::Local => IconName::Folder,
     }
 }
 

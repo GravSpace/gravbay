@@ -30,6 +30,7 @@ pub enum DocumentMode {
 pub enum PreviewKind {
     Text,
     Image,
+    Archive,
     Document(DocumentMode),
     Binary,
     TooLarge { limit_bytes: u64 },
@@ -123,6 +124,16 @@ pub fn classify_preview_kind(file_name: &str, size: Option<u64>) -> PreviewKind 
         }
         return PreviewKind::Document(mode);
     }
+    if is_archive_name(&lower) {
+        if let Some(sz) = size {
+            if sz > MAX_DOC_PREVIEW_BYTES {
+                return PreviewKind::TooLarge {
+                    limit_bytes: MAX_DOC_PREVIEW_BYTES,
+                };
+            }
+        }
+        return PreviewKind::Archive;
+    }
     if is_known_binary_name(&lower) {
         return PreviewKind::Binary;
     }
@@ -197,6 +208,13 @@ fn detect_document_mode(lower: &str) -> Option<DocumentMode> {
         | "webm" => Some(DocumentMode::Thumbnail),
         _ => None,
     }
+}
+
+fn is_archive_name(lower: &str) -> bool {
+    lower.ends_with(".tar.gz")
+        || lower.ends_with(".tgz")
+        || lower.ends_with(".tar")
+        || lower.ends_with(".gz")
 }
 
 fn is_known_binary_name(lower: &str) -> bool {
@@ -278,6 +296,10 @@ mod tests {
         );
         assert_eq!(
             classify_preview_kind("archive.tar.gz", Some(100)),
+            PreviewKind::Archive
+        );
+        assert_eq!(
+            classify_preview_kind("archive.zip", Some(100)),
             PreviewKind::Binary
         );
         assert_eq!(

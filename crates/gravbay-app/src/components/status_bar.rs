@@ -8,6 +8,7 @@ use gpui_kit::{
 use gravbay_core::entry::format_bytes;
 use gravbay_transfer::{format_eta, TransferSummary};
 
+use crate::components::status_quota::render_status_quota_pill;
 use crate::components::UiCallback;
 use crate::icons::icon;
 use crate::motion::animate_spin_icon;
@@ -19,6 +20,7 @@ pub fn render_status_bar(
     p: Palette,
     item_count: usize,
     connected: bool,
+    quota: Option<&gravbay_core::StorageQuota>,
     summary: &TransferSummary,
     status_text: &str,
     panel_open: bool,
@@ -117,6 +119,9 @@ pub fn render_status_bar(
     ));
 
     let mut right = div().flex().items_center().gap(px(8.0));
+    if let Some(pill) = quota.and_then(|q| render_status_quota_pill(p, q)) {
+        right = right.child(pill);
+    }
     if let Some(ver) = available_update {
         let badge = div()
             .id("status-update-pill")

@@ -7,7 +7,9 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled,
 };
 
-use crate::components::modal_ui::{dialog_btn, field_row, modal_shell, ModalHeader};
+use crate::components::modal_ui::{
+    dialog_btn, field_row, modal_shell, password_field_row, ModalHeader,
+};
 use crate::components::UiCallback;
 use crate::icons::icon;
 use crate::state::HostKeyPrompt;
@@ -229,10 +231,11 @@ pub struct PromptModalProps {
     pub field_label: &'static str,
     pub confirm_label: &'static str,
     pub extra_hint: Option<SharedString>,
+    pub masked: bool,
     pub reduce_motion: bool,
 }
 
-/// Single-line text prompt modal (New folder, Rename, Filter, or Chmod with live preview).
+/// Single-line text prompt modal (New folder, Rename, Filter, or masked passphrase prompt).
 pub fn render_prompt_modal(
     p: Palette,
     props: PromptModalProps,
@@ -240,12 +243,12 @@ pub fn render_prompt_modal(
     on_cancel: UiCallback,
     on_confirm: UiCallback,
 ) -> impl IntoElement {
-    let mut body =
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(field_row(p, props.field_label, input));
+    let field = if props.masked {
+        password_field_row(p, props.field_label, input).into_any_element()
+    } else {
+        field_row(p, props.field_label, input).into_any_element()
+    };
+    let mut body = div().flex().flex_col().gap(px(8.0)).child(field);
     if let Some(hint) = props.extra_hint {
         body = body.child(
             div()
@@ -304,26 +307,92 @@ pub struct PaletteAction {
     pub shortcut: &'static str,
 }
 
-/// Render the fuzzy command palette (`Ctrl/⌘ + Shift + P` or `⌘K`).
+/// Render the fuzzy command palette (`Ctrl/⌘ + Shift + P` or `⌘K`) with recent folders (`N1`).
+#[allow(clippy::too_many_arguments)]
 pub fn render_command_palette(
     p: Palette,
     input: &Entity<InputState>,
     query: &str,
     actions: &[PaletteAction],
+    recent_paths: &[(String, String)],
     reduce_motion: bool,
     on_run: impl Fn(&'static str, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    on_recent: impl Fn((String, String), &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     on_close: UiCallback,
 ) -> impl IntoElement {
     let q = query.trim().to_lowercase();
     let cb = std::rc::Rc::new(on_run);
+    let cb_rec = std::rc::Rc::new(on_recent);
     let mut list = div()
         .id("palette-action-list")
-        .max_h(px(300.0))
+        .max_h(px(340.0))
         .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap(px(2.0));
     let mut count = 0usize;
+    let matching_recent: Vec<&(String, String)> = recent_paths
+        .iter()
+        .filter(|(bm, path)| {
+            q.is_empty()
+                || bm.to_lowercase().contains(&q)
+                || path.to_lowercase().contains(&q)
+        })
+        .take(6)
+        .collect();
+    if !matching_recent.is_empty() {
+        list = list.child(
+            div()
+                .px(px(10.0))
+                .pt(px(4.0))
+                .pb(px(2.0))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_muted)
+                .child("Recent folders"),
+        );
+        for (idx, (bm, path)) in matching_recent.into_iter().enumerate() {
+            count += 1;
+            let bm_c = bm.clone();
+            let path_c = path.clone();
+            let rc = cb_rec.clone();
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("pal-rec-{idx}")))
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .rounded(px(8.0))
+                    .hover(move |s| s.bg(p.bg_hover))
+                    .cursor_pointer()
+                    .on_click(move |_, w, cx| rc((bm_c.clone(), path_c.clone()), w, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .min_w(px(0.0))
+                            .child(icon(IconName::Folder, 13.0, p.text_muted))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(p.text_primary)
+                                    .truncate()
+                                    .child(path.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.text_muted)
+                            .child(bm.clone()),
+                    ),
+            );
+        }
+    }
     for action in actions
         .iter()
         .filter(|a| q.is_empty() || a.label.to_lowercase().contains(&q))

@@ -38,6 +38,8 @@ pub(super) fn open_index_db(path: &Path) -> CoreResult<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
+         PRAGMA cache_size=-2000;
+         PRAGMA wal_autocheckpoint=500;
          CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS dirs (path TEXT PRIMARY KEY, parent TEXT NOT NULL, name TEXT NOT NULL);
          CREATE INDEX IF NOT EXISTS idx_dirs_parent ON dirs(parent, name);

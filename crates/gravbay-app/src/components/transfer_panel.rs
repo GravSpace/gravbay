@@ -10,6 +10,9 @@ use gpui_kit::{
 use gravbay_core::entry::format_bytes;
 use gravbay_transfer::{format_eta, QueueSnapshot, TransferId, TransferState, TransferSummary};
 
+use crate::components::transfer_filter::{
+    bandwidth_pill_label, render_transfer_filter_bar, TransferFilter,
+};
 use crate::components::transfer_row::{render_job_row, RowCallbacks};
 use crate::components::{ArgCallback, UiCallback};
 use crate::icons::icon;
@@ -23,10 +26,13 @@ pub struct TransferPanelCallbacks {
     pub on_pause: ArgCallback<TransferId>,
     pub on_resume: ArgCallback<TransferId>,
     pub on_retry: ArgCallback<TransferId>,
+    pub on_retry_failed: UiCallback,
     pub on_cancel: ArgCallback<TransferId>,
     pub on_remove: ArgCallback<TransferId>,
     pub on_clear: UiCallback,
     pub on_clear_failed: UiCallback,
+    pub on_filter: ArgCallback<TransferFilter>,
+    pub on_cycle_bandwidth: UiCallback,
     pub on_collapse: UiCallback,
 }
 
@@ -34,6 +40,8 @@ pub struct TransferPanelCallbacks {
 pub fn render_transfer_panel(
     p: Palette,
     snapshot: &QueueSnapshot,
+    filter: TransferFilter,
+    bandwidth_limit_kbps: Option<u64>,
     _reduce_motion: bool,
     cb: TransferPanelCallbacks,
 ) -> impl IntoElement {
@@ -60,8 +68,11 @@ pub fn render_transfer_panel(
             snapshot.jobs.len(),
             has_active,
             has_clearable,
+            bandwidth_limit_kbps,
+            cb.on_retry_failed,
             cb.on_clear,
             cb.on_clear_failed,
+            cb.on_cycle_bandwidth,
             cb.on_collapse,
         ));
 
@@ -113,6 +124,13 @@ pub fn render_transfer_panel(
         );
     }
 
+    let filtered: Vec<_> = snapshot
+        .jobs
+        .iter()
+        .filter(|j| filter.matches(&j.state))
+        .cloned()
+        .collect();
+    let count = filtered.len();
     let row_cb = Rc::new(RowCallbacks {
         on_pause: Rc::new(cb.on_pause),
         on_resume: Rc::new(cb.on_resume),
@@ -120,8 +138,26 @@ pub fn render_transfer_panel(
         on_cancel: Rc::new(cb.on_cancel),
         on_remove: Rc::new(cb.on_remove),
     });
-    let jobs = Rc::new(snapshot.jobs.clone());
-    let count = jobs.len();
+    let jobs = Rc::new(filtered);
+    panel = panel.child(render_transfer_filter_bar(
+        p,
+        &snapshot.jobs,
+        filter,
+        cb.on_filter,
+    ));
+    if count == 0 {
+        return panel.child(
+            div()
+                .flex_1()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.0))
+                .text_color(p.text_muted)
+                .child(format!("No {} transfers", filter.label().to_lowercase())),
+        );
+    }
 
     let list = div()
         .id("tr-scroll")
@@ -151,8 +187,11 @@ fn render_header(
     total_jobs: usize,
     has_active: bool,
     has_clearable: bool,
+    bandwidth_limit_kbps: Option<u64>,
+    on_retry_failed: UiCallback,
     on_clear: UiCallback,
     on_clear_failed: UiCallback,
+    on_cycle_bandwidth: UiCallback,
     on_collapse: UiCallback,
 ) -> impl IntoElement {
     let mut left = div()
@@ -248,17 +287,60 @@ fn render_header(
     }
 
     if summary.failed_count > 0 {
-        right = right.child(header_btn(
-            p,
-            "tr-clear-failed",
-            "Clear failed",
-            Some(IconName::Trash),
-            false,
-            true,
-            on_clear_failed,
-        ));
+        right = right
+            .child(header_btn(
+                p,
+                "tr-retry-failed",
+                "Retry failed",
+                Some(IconName::RefreshCw),
+                false,
+                false,
+                on_retry_failed,
+            ))
+            .child(header_btn(
+                p,
+                "tr-clear-failed",
+                "Clear failed",
+                Some(IconName::Trash),
+                false,
+                true,
+                on_clear_failed,
+            ));
     }
+    let cap_label = bandwidth_pill_label(bandwidth_limit_kbps);
     right = right
+        .child(
+            div()
+                .id("tr-bw-cap")
+                .h(px(26.0))
+                .px(px(9.0))
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .rounded(px(7.0))
+                .border_1()
+                .border_color(if bandwidth_limit_kbps.is_some() {
+                    p.primary
+                } else {
+                    p.border_subtle
+                })
+                .bg(if bandwidth_limit_kbps.is_some() {
+                    p.primary_container
+                } else {
+                    p.bg_pane
+                })
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if bandwidth_limit_kbps.is_some() {
+                    p.on_primary_container
+                } else {
+                    p.text_muted
+                })
+                .hover(move |s| s.bg(p.bg_hover))
+                .cursor_pointer()
+                .on_click(move |_, w, cx| on_cycle_bandwidth(w, cx))
+                .child(cap_label),
+        )
         .child(header_btn(
             p,
             "tr-clear",

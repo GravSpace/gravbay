@@ -4,7 +4,7 @@ use gpui_kit::{Context, Div, InteractiveElement};
 
 use crate::actions::{
     CloseModal, CloseTab, CopyRemoteItem, CopyRemotePath, CopyToTabs, DeleteSelected, EditSelected,
-    GoBack, GoForward, NewBookmark, NewFolder, NewTab, OpenSelected, PasteRemoteItem,
+    FocusFilter, GoBack, GoForward, NewBookmark, NewFolder, NewTab, OpenSelected, PasteRemoteItem,
     PreviewSelected, RefreshDir, RenameSelected, SavePreview, SelectNext, SelectPrev,
     ToggleCommandPalette, ToggleHiddenFiles, ToggleTheme, ToggleTransferPanel, ToggleTreeView,
 };
@@ -13,6 +13,34 @@ use crate::app_ops::spawn_list_dir;
 use crate::state::{ActiveModal, BookmarkDraft, TextPromptKind};
 
 impl GravbayApp {
+    fn active_is_read_only(&self) -> bool {
+        self.tabs
+            .active()
+            .bookmark
+            .as_ref()
+            .is_some_and(|b| b.read_only)
+    }
+
+    fn active_can_write(&self) -> bool {
+        !self.active_is_read_only()
+            && self
+                .tabs
+                .active()
+                .fs
+                .as_ref()
+                .is_some_and(|fs| fs.capabilities().supports_write)
+    }
+
+    fn active_can_rename(&self) -> bool {
+        !self.active_is_read_only()
+            && self
+                .tabs
+                .active()
+                .fs
+                .as_ref()
+                .is_some_and(|fs| fs.capabilities().supports_rename)
+    }
+
     fn modal_blocks_action(&self, cx: &mut Context<Self>) -> bool {
         if self.modal.is_some() {
             cx.propagate();
@@ -41,6 +69,12 @@ impl GravbayApp {
                 cx,
             );
         }))
+        .on_action(cx.listener(|this, _: &FocusFilter, w, cx| {
+            if this.modal_blocks_action(cx) {
+                return;
+            }
+            this.open_filter_bar(w, cx);
+        }))
         .on_action(cx.listener(|this, _: &ToggleHiddenFiles, _, cx| {
             if this.modal_blocks_action(cx) {
                 return;
@@ -59,13 +93,7 @@ impl GravbayApp {
             if this.modal_blocks_action(cx) {
                 return;
             }
-            if this
-                .tabs
-                .active()
-                .fs
-                .as_ref()
-                .is_some_and(|fs| fs.capabilities().supports_rename)
-            {
+            if this.active_can_rename() {
                 this.open_prompt(
                     ActiveModal::TextPrompt {
                         kind: TextPromptKind::NewFolder,
@@ -145,6 +173,9 @@ impl GravbayApp {
                 cx.propagate();
                 return;
             }
+            if !this.active_can_write() {
+                return;
+            }
             this.paste_clipboard_here(cx);
         }))
         .on_action(cx.listener(|this, _: &CopyToTabs, w, cx| {
@@ -180,13 +211,7 @@ impl GravbayApp {
             if this.modal_blocks_action(cx) {
                 return;
             }
-            if !this
-                .tabs
-                .active()
-                .fs
-                .as_ref()
-                .is_some_and(|fs| fs.capabilities().supports_rename)
-            {
+            if !this.active_can_rename() {
                 return;
             }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
@@ -205,13 +230,7 @@ impl GravbayApp {
             if this.modal_blocks_action(cx) {
                 return;
             }
-            if !this
-                .tabs
-                .active()
-                .fs
-                .as_ref()
-                .is_some_and(|fs| fs.capabilities().supports_write)
-            {
+            if !this.active_can_write() {
                 return;
             }
             if let Some(entry) = this.tabs.active().browser.selected_entry().cloned() {
@@ -276,6 +295,8 @@ impl GravbayApp {
             }
             if this.modal.is_some() {
                 this.close_modal_and_refocus(w, cx);
+            } else if this.filter_open {
+                this.close_filter_bar(w, cx);
             } else if this.preview.is_some() {
                 this.close_preview(cx);
                 w.focus(&this.browser_focus, cx);

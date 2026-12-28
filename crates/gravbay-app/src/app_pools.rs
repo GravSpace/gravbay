@@ -181,15 +181,18 @@ impl GravbayApp {
 
         rt.spawn(async move {
             let res = async {
-                let connected = crate::app_pools_connect::connect_pool_members(
+                let report = crate::app_pools_connect::connect_pool_members(
                     member_specs,
                     &all_bookmarks,
                     host_keys,
                 )
                 .await?;
-                let client = Arc::new(PoolClient::open(&pool, enc_cfg, group_pass, connected)?);
+                let ok_count = report.connected.len();
+                let skipped = report.skipped;
+                let client =
+                    Arc::new(PoolClient::open(&pool, enc_cfg, group_pass, report.connected)?);
                 let entries = client.list(&RemotePath::root()).await?;
-                Ok::<_, gravbay_core::CoreError>((pool, client, entries))
+                Ok::<_, gravbay_core::CoreError>((pool, client, entries, ok_count, skipped))
             }
             .await;
             let _ = tx.send(res);
@@ -201,7 +204,7 @@ impl GravbayApp {
                 if let Some(tab) = app.tabs.by_id_mut(tab_id) {
                     tab.browser.loading = false;
                     match res {
-                        Ok((pool, client, entries)) => {
+                        Ok((pool, client, entries, ok_count, skipped)) => {
                             let label = pool.name.clone();
                             app.pool_clients.insert(pool.id.clone(), Arc::clone(&client));
                             let synthetic = Bookmark::new(
@@ -216,7 +219,22 @@ impl GravbayApp {
                             tab.fs = Some(client as Arc<dyn RemoteFs>);
                             tab.session_lost = false;
                             tab.browser.set_folder(RemotePath::root(), entries, false);
-                            tab.status_text = format!("Pool ready · {label}");
+                            if skipped.is_empty() {
+                                tab.status_text = format!("Pool ready · {label}");
+                            } else {
+                                let names = skipped
+                                    .iter()
+                                    .map(|(n, _)| n.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                tab.status_text = format!(
+                                    "Pool degraded · {label} ({ok_count} connected, {} skipped)",
+                                    skipped.len()
+                                );
+                                app.show_toast(Toast::info(format!(
+                                    "Skipped unavailable member(s): {names}"
+                                )));
+                            }
                         }
                         Err(err) => {
                             tab.status_text = format!("Pool failed: {err}");
@@ -454,7 +472,9 @@ impl GravbayApp {
                         this.sync_pool_now(cx);
                     }),
                     on_open_group_encryption: on_view(cx, |this, w, cx| {
-                        this.pool_key_input = Some(create_input(w, cx, "Enter shared passphrase", ""));
+                        let inp = create_input(w, cx, "Enter shared passphrase", "");
+                        inp.update(cx, |s, cx| s.set_masked(true, w, cx));
+                        this.pool_key_input = Some(inp);
                         this.open_settings_modal(SettingsTab::Security, cx);
                     }),
                     on_delete,

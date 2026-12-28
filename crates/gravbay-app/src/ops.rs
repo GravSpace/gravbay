@@ -6,7 +6,7 @@ use gravbay_core::{
     Bookmark, CoreError, CoreResult, CredentialStore, HostKeyStore, Permissions, ProtocolKind,
     RemoteEntry, RemoteFs, RemotePath, SecretString,
 };
-use gravbay_protocols::connect_with_options;
+use gravbay_protocols::connect_with_jump_chain;
 use tokio::sync::Mutex;
 
 use crate::keyring_store::KeyringStore;
@@ -32,33 +32,44 @@ pub struct ConnectedSession {
     pub entries: Vec<RemoteEntry>,
 }
 
-/// Connect to a bookmark with optional `ProxyJump` bastion bookmark (`N10`) and `GBE1` encryption (`N12`).
-pub async fn connect_and_list_with_jump(
-    bookmark: Bookmark,
-    jump_bookmark: Option<Bookmark>,
+/// Connect a bookmark using an ordered multi-hop `ProxyJump` chain (`N10`) and optional `GBE1` encryption (`N12`).
+pub(crate) async fn connect_bookmark_with_chain(
+    bookmark: &Bookmark,
+    jump_chain: &[Bookmark],
     host_keys: Arc<Mutex<HostKeyStore>>,
-) -> CoreResult<ConnectedSession> {
-    let secret = lookup_connect_secret(&bookmark)?;
-    let jump_secret = match &jump_bookmark {
-        Some(jb) => lookup_connect_secret(jb).ok().flatten(),
-        None => None,
-    };
+) -> CoreResult<Arc<dyn RemoteFs>> {
+    let secret = lookup_connect_secret(bookmark)?;
+    let jump_secrets: Vec<Option<SecretString>> = jump_chain
+        .iter()
+        .map(|jb| lookup_connect_secret(jb).ok().flatten())
+        .collect();
+    let jump_args: Vec<(&Bookmark, Option<&SecretString>)> = jump_chain
+        .iter()
+        .zip(jump_secrets.iter())
+        .map(|(jb, sec)| (jb, sec.as_ref()))
+        .collect();
     let enc_pass = if bookmark.encrypt_files && bookmark.protocol != ProtocolKind::Telegram {
         KeyringStore.get_secret(&bookmark.encryption_keychain_key())?
     } else {
         None
     };
-    let jump_arg = jump_bookmark
-        .as_ref()
-        .map(|jb| (jb, jump_secret.as_ref()));
-    let fs = connect_with_options(
-        &bookmark,
+    connect_with_jump_chain(
+        bookmark,
         secret.as_ref(),
         host_keys,
-        jump_arg,
+        &jump_args,
         enc_pass.as_ref(),
     )
-    .await?;
+    .await
+}
+
+/// Connect to a bookmark with optional multi-hop `ProxyJump` chain (`N10`) and `GBE1` encryption (`N12`).
+pub async fn connect_and_list_with_jump(
+    bookmark: Bookmark,
+    jump_chain: Vec<Bookmark>,
+    host_keys: Arc<Mutex<HostKeyStore>>,
+) -> CoreResult<ConnectedSession> {
+    let fs = connect_bookmark_with_chain(&bookmark, &jump_chain, host_keys).await?;
     let home = if bookmark.protocol == ProtocolKind::GoogleDrive {
         RemotePath::root()
     } else {
@@ -76,13 +87,13 @@ pub async fn connect_and_list_with_jump(
     })
 }
 
-/// Test a bookmark connection honoring optional `ProxyJump` bastion and `GBE1` encryption (`V1`).
+/// Test a bookmark connection honoring optional multi-hop `ProxyJump` chain and `GBE1` encryption (`V1`).
 pub async fn test_connection_with_jump(
     bookmark: Bookmark,
-    jump_bookmark: Option<Bookmark>,
+    jump_chain: Vec<Bookmark>,
     host_keys: Arc<Mutex<HostKeyStore>>,
 ) -> CoreResult<usize> {
-    let session = connect_and_list_with_jump(bookmark, jump_bookmark, host_keys).await?;
+    let session = connect_and_list_with_jump(bookmark, jump_chain, host_keys).await?;
     let count = session.entries.len();
     let _ = session.fs.close().await;
     Ok(count)

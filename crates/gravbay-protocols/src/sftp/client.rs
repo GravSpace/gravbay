@@ -114,20 +114,18 @@ impl SftpClient {
         })
     }
 
-    /// Open an SSH/SFTP session tunneled through another SSH bookmark (`ProxyJump`, `N10`).
-    pub async fn connect_via_jump(
+    /// Open an SSH/SFTP session tunneled through an ordered chain of bastion hosts (outermost first).
+    pub async fn connect_via_jump_chain(
         bookmark: &Bookmark,
         secret: Option<&SecretString>,
-        jump_bookmark: &Bookmark,
-        jump_secret: Option<&SecretString>,
+        hops: &[(&Bookmark, Option<&SecretString>)],
         host_keys: Arc<Mutex<HostKeyStore>>,
     ) -> CoreResult<Self> {
         let config = Arc::new(build_ssh_config());
-        let ssh = super::jump::connect_via_jump(
+        let ssh = super::jump::connect_via_jump_chain(
             bookmark,
             secret,
-            jump_bookmark,
-            jump_secret,
+            hops,
             host_keys,
             config,
             CONNECT_TIMEOUT,
@@ -155,6 +153,23 @@ impl SftpClient {
             sftp: Arc::new(sftp),
             alive: Arc::new(AtomicBool::new(true)),
         })
+    }
+
+    /// Open an SSH/SFTP session tunneled through another SSH bookmark (`ProxyJump`, `N10`).
+    pub async fn connect_via_jump(
+        bookmark: &Bookmark,
+        secret: Option<&SecretString>,
+        jump_bookmark: &Bookmark,
+        jump_secret: Option<&SecretString>,
+        host_keys: Arc<Mutex<HostKeyStore>>,
+    ) -> CoreResult<Self> {
+        Self::connect_via_jump_chain(
+            bookmark,
+            secret,
+            &[(jump_bookmark, jump_secret)],
+            host_keys,
+        )
+        .await
     }
 }
 

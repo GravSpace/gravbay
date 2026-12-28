@@ -143,7 +143,9 @@ impl GravbayApp {
                     .browser
                     .selected_entry()
                     .map(|e| e.path.as_str().to_string());
-                for (i, &raw) in tab.browser.visible_indices.iter().take(500).enumerate() {
+                let total_visible = tab.browser.visible_indices.len();
+                let limit = self.dual_pane_limit.max(500);
+                for (i, &raw) in tab.browser.visible_indices.iter().take(limit).enumerate() {
                     let Some(entry) = tab.browser.entries.get(raw) else {
                         continue;
                     };
@@ -210,6 +212,34 @@ impl GravbayApp {
                                 .text_color(p.text_muted)
                                 .child(meta),
                         ),
+                    );
+                }
+                if total_visible > limit {
+                    let remaining = total_visible - limit;
+                    let on_more = on_view(cx, |this, _, cx| {
+                        this.dual_pane_limit = this.dual_pane_limit.saturating_add(500);
+                        cx.notify();
+                    });
+                    rows = rows.child(
+                        div()
+                            .id("dp-show-more")
+                            .mt(px(4.0))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(p.bg_pill_idle)
+                            .border_1()
+                            .border_color(p.border_subtle)
+                            .text_size(px(11.0))
+                            .text_color(p.text_secondary)
+                            .text_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.bg_hover).text_color(p.text_primary))
+                            .on_click(move |_, w, cx| on_more(w, cx))
+                            .child(format!(
+                                "Showing {limit} of {total_visible} — Show {} more",
+                                remaining.min(500)
+                            )),
                     );
                 }
                 rows.into_any_element()

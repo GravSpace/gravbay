@@ -8,9 +8,32 @@ use gravbay_core::{RowDensity, ThemeMode};
 
 use crate::app::GravbayApp;
 use crate::remote_edit::EditEvent;
+use crate::state::tabs::SessionTab;
 use crate::state::Toast;
 
+/// Return `true` when a tab's bookmark is flagged read-only (`N11`).
+pub(crate) fn tab_is_read_only(tab: &SessionTab) -> bool {
+    tab.bookmark.as_ref().is_some_and(|b| b.read_only)
+}
+
 impl GravbayApp {
+    /// Return `false` and show a toast if `tab_id` belongs to a read-only bookmark.
+    pub(crate) fn guard_tab_writable(
+        &mut self,
+        tab_id: u64,
+        action: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.tabs.by_id(tab_id).is_some_and(tab_is_read_only) {
+            self.show_toast(Toast::info(format!(
+                "Read-only bookmark: {action} is disabled"
+            )));
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn sync_queue_session(&mut self) {
         let tab = self.tabs.active();
         let bookmark = tab.bookmark.clone();
@@ -141,6 +164,9 @@ impl GravbayApp {
     }
 
     pub(crate) fn start_remote_edit(&mut self, cx: &mut Context<Self>) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "remote edit", cx) {
+            return;
+        }
         let tab = self.tabs.active();
         let Some(fs) = tab.fs.clone() else {
             self.show_toast(Toast::info("Connect to a bookmark before editing files"));

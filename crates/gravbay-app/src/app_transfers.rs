@@ -78,8 +78,6 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
     });
     cx.spawn(async move |this, cx| {
         let mut last_completed_uploads: usize = 0;
-        let mut verified_ids: std::collections::HashSet<TransferId> =
-            std::collections::HashSet::new();
         let mut was_busy = false;
         while let Some(maybe_snap) = rx.recv().await {
             let updated = this.update(cx, |app, cx| {
@@ -114,7 +112,7 @@ pub(crate) fn start_transfer_poller(app: &GravbayApp, cx: &mut Context<GravbayAp
                         })
                         .count();
                     let pending_conflict = snap.pending_conflict.clone();
-                    crate::app_verify::check_and_spawn_verify(app, &snap, &mut verified_ids, cx);
+                    crate::app_verify::check_and_spawn_verify(app, &snap, cx);
                     app.transfer_snapshot = snap;
                     changed = true;
 
@@ -156,6 +154,9 @@ impl GravbayApp {
             cx.notify();
             return;
         }
+        if !self.guard_tab_writable(self.tabs.active_id(), "uploading", cx) {
+            return;
+        }
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: true,
@@ -179,15 +180,22 @@ impl GravbayApp {
             cx.notify();
             return;
         }
+        if !self.guard_tab_writable(self.tabs.active_id(), "uploading", cx) {
+            return;
+        }
         self.enqueue_local_uploads(paths.paths().to_vec(), cx);
     }
 
     pub(crate) fn enqueue_local_uploads(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "uploading", cx) {
+            return;
+        }
         let Some(fs) = self.tabs.active().fs.clone() else {
             return;
         };
         let base = self.tabs.active().browser.current_path.clone();
         let queue = self.transfer_queue.clone();
+        let tracker = Arc::clone(&self.verify_tracker);
         let rt = self.runtime.handle().clone();
         self.transfer_panel_open = true;
         cx.notify();
@@ -201,8 +209,16 @@ impl GravbayApp {
             let count = items.len();
             let _ = rt
                 .spawn(async move {
-                    ensure_remote_dirs(fs, dirs).await;
+                    ensure_remote_dirs(Arc::clone(&fs), dirs).await;
                     for item in items {
+                        if let Ok(mut guard) = tracker.lock() {
+                            guard.record_origin(
+                                Direction::Upload,
+                                item.remote.clone(),
+                                item.local.clone(),
+                                Arc::clone(&fs),
+                            );
+                        }
                         queue.enqueue_upload(item.local, item.remote, item.size);
                     }
                 })
@@ -232,6 +248,7 @@ impl GravbayApp {
             self.prompt_download_folder(entry.path, entry.name, cx);
             return;
         }
+        let fs = self.tabs.active().fs.clone();
         let start_dir = directories_download_fallback();
         let rx = cx.prompt_for_new_path(&start_dir, Some(&entry.name));
         let size = entry.size.unwrap_or(0);
@@ -241,6 +258,16 @@ impl GravbayApp {
                 return;
             };
             let _ = this.update(cx, |app, cx| {
+                if let Some(fs) = fs {
+                    if let Ok(mut guard) = app.verify_tracker.lock() {
+                        guard.record_origin(
+                            Direction::Download,
+                            remote.clone(),
+                            local_path.clone(),
+                            fs,
+                        );
+                    }
+                }
                 app.transfer_queue
                     .enqueue_download(remote, local_path, size);
                 app.transfer_panel_open = true;
@@ -267,6 +294,7 @@ impl GravbayApp {
             prompt: Some("Select destination folder".into()),
         });
         let queue = self.transfer_queue.clone();
+        let tracker = Arc::clone(&self.verify_tracker);
         let rt = self.runtime.handle().clone();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -291,14 +319,25 @@ impl GravbayApp {
             });
             let result = rt
                 .spawn(async move {
-                    let collected =
-                        crate::app_folder_dl::collect_remote_downloads(fs, remote_root, local_root)
-                            .await?;
+                    let collected = crate::app_folder_dl::collect_remote_downloads(
+                        Arc::clone(&fs),
+                        remote_root,
+                        local_root,
+                    )
+                    .await?;
                     crate::app_folder_dl::ensure_local_dirs(collected.dirs)
                         .await
                         .map_err(gravbay_core::CoreError::Io)?;
                     let count = collected.items.len();
                     for item in collected.items {
+                        if let Ok(mut guard) = tracker.lock() {
+                            guard.record_origin(
+                                Direction::Download,
+                                item.remote.clone(),
+                                item.local.clone(),
+                                Arc::clone(&fs),
+                            );
+                        }
                         queue.enqueue_download(item.remote, item.local, item.size);
                     }
                     Ok::<(usize, bool), gravbay_core::CoreError>((count, collected.truncated))

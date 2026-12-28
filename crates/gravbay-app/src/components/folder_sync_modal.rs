@@ -18,6 +18,7 @@ use crate::theme::Palette;
 pub struct FolderSyncCallbacks {
     pub on_toggle_ignore: UiCallback,
     pub on_toggle_mirror: UiCallback,
+    pub on_toggle_recursive: UiCallback,
     pub on_toggle_item: ArgCallback<usize>,
     pub on_sync: UiCallback,
     pub on_cancel: UiCallback,
@@ -162,6 +163,19 @@ pub fn render_folder_sync_modal(
             "Mirror mode: delete destination-only files",
             draft.mirror_delete,
             cb.on_toggle_mirror,
+        ))
+        .child(checkbox_card(
+            p,
+            "sync-recursive",
+            if draft.scanning {
+                "Scanning subfolders…"
+            } else if draft.truncated {
+                "Include subfolders (cap reached: 8 levels / 2,000 files)"
+            } else {
+                "Include subfolders (up to 8 levels / 2,000 files)"
+            },
+            draft.recursive,
+            cb.on_toggle_recursive,
         ));
 
     let route = div()
@@ -232,7 +246,7 @@ pub fn render_folder_sync_modal(
                 "Sync selected"
             },
             true,
-            draft.running || pending == 0,
+            draft.running || draft.scanning || pending == 0,
             cb.on_sync,
         ));
 

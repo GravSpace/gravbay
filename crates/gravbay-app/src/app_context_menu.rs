@@ -3,7 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{ClipboardItem, Context, WeakEntity};
-use gravbay_core::RemoteEntry;
+use gravbay_core::{RemoteEntry, RemotePath};
 
 use crate::app::GravbayApp;
 use crate::app_ops::spawn_list_dir;
@@ -34,6 +34,7 @@ pub(crate) fn build_entry_menu(
     p: Palette,
     menu: PopupMenu,
     entry: RemoteEntry,
+    current_path: RemotePath,
     perm_mode: EntryPermMode,
     caps: MenuCaps,
     view: WeakEntity<GravbayApp>,
@@ -45,6 +46,7 @@ pub(crate) fn build_entry_menu(
     let has_clipboard = caps.has_clipboard;
     let supports_write = caps.supports_write;
     let supports_rename = caps.supports_rename;
+    let parent_jump = entry.path.parent().filter(|par| par != &current_path);
 
     let mut menu = if is_dir {
         let v_pin = view.clone();
@@ -147,7 +149,7 @@ pub(crate) fn build_entry_menu(
             "Edit externally",
             None,
             false,
-            false,
+            !supports_write,
             move |_, _, cx| {
                 let e = e_ext.clone();
                 let _ = v_ext.update(cx, |app, cx| {
@@ -175,6 +177,23 @@ pub(crate) fn build_entry_menu(
 
     let v_ren = view.clone();
     let e_ren = entry.clone();
+    if let Some(target) = parent_jump {
+        let v_parent = view.clone();
+        menu = menu.item(m3_menu_item(
+            p,
+            IconName::FolderOpen,
+            "Open containing folder",
+            None,
+            false,
+            false,
+            move |_, _, cx| {
+                let target = target.clone();
+                let _ = v_parent.update(cx, |app, cx| {
+                    spawn_list_dir(app, target, true, cx);
+                });
+            },
+        ));
+    }
     menu = menu.separator().item(m3_menu_item(
         p,
         IconName::SquarePen,

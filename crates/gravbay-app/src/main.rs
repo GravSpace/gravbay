@@ -44,6 +44,7 @@ mod app_update;
 mod app_verify;
 mod app_view;
 mod components;
+mod folder_sync_walk;
 mod icons;
 mod keyring_store;
 mod motion;
@@ -57,6 +58,7 @@ mod reconnect;
 mod remote_edit;
 mod runtime;
 mod state;
+mod text_diff;
 mod theme;
 mod updater;
 

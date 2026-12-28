@@ -105,17 +105,32 @@ impl GravbayApp {
             }
         };
         let mut destinations = Vec::new();
+        let mut skipped_ro = 0_usize;
         for (tab_id, label, path) in resolved {
             if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+                if crate::app_tabs::tab_is_read_only(tab) {
+                    skipped_ro += 1;
+                    continue;
+                }
                 if let Some(fs) = tab.fs.clone() {
                     destinations.push((tab_id, label, fs, path));
                 }
             }
         }
         if destinations.is_empty() {
-            self.show_toast(Toast::info("Select at least one destination path"));
+            let msg = if skipped_ro > 0 {
+                "Read-only destination: copy is disabled"
+            } else {
+                "Select at least one destination path"
+            };
+            self.show_toast(Toast::info(msg));
             cx.notify();
             return;
+        }
+        if skipped_ro > 0 {
+            self.show_toast(Toast::info(format!(
+                "Skipped {skipped_ro} read-only destination(s)"
+            )));
         }
         self.copy_inputs.clear();
         self.copy_subs.clear();

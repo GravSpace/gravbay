@@ -10,87 +10,95 @@ use tokio::sync::Mutex;
 
 use super::auth::{authenticate, SftpHandler};
 
-/// Open an SSH target session routed through an intermediate bastion SSH bookmark (`ProxyJump`).
-pub async fn connect_via_jump(
+/// Open an SSH target session through an ordered chain of bastion hosts (outermost first).
+pub async fn connect_via_jump_chain(
     target: &Bookmark,
     target_secret: Option<&SecretString>,
-    jump: &Bookmark,
-    jump_secret: Option<&SecretString>,
+    hops: &[(&Bookmark, Option<&SecretString>)],
     host_keys: Arc<Mutex<HostKeyStore>>,
     ssh_config: Arc<client::Config>,
     connect_timeout: Duration,
 ) -> CoreResult<Handle<SftpHandler>> {
-    let jump_err = Arc::new(Mutex::new(None));
-    let jump_alive = Arc::new(AtomicBool::new(true));
-    let jump_handler = SftpHandler::new(
-        jump.host.clone(),
-        jump.port,
-        Arc::clone(&host_keys),
-        Arc::clone(&jump_err),
-        jump_alive,
-    );
-    let mut jump_ssh = tokio::time::timeout(
+    let mut prev: Option<Handle<SftpHandler>> = None;
+    for (hop, hop_secret) in hops {
+        prev = Some(
+            open_ssh_step(
+                prev.as_ref(),
+                hop,
+                *hop_secret,
+                Arc::clone(&host_keys),
+                Arc::clone(&ssh_config),
+                connect_timeout,
+            )
+            .await?,
+        );
+    }
+    open_ssh_step(
+        prev.as_ref(),
+        target,
+        target_secret,
+        host_keys,
+        ssh_config,
         connect_timeout,
-        client::connect(Arc::clone(&ssh_config), (jump.host.as_str(), jump.port), jump_handler),
     )
     .await
-    .map_err(|_| CoreError::Timeout {
-        operation: format!("connect jump host {}:{}", jump.host, jump.port),
-    })?
-    .map_err(|err| {
-        jump_err
-            .try_lock()
-            .ok()
-            .and_then(|mut g| g.take())
-            .unwrap_or_else(|| CoreError::Connection {
-                message: format!("jump host connect failed: {err}"),
-            })
-    })?;
+}
 
-    authenticate(&mut jump_ssh, jump, jump_secret).await?;
-
-    let forward = jump_ssh
-        .channel_open_direct_tcpip(
-            target.host.as_str(),
-            u32::from(target.port),
-            "127.0.0.1",
-            0,
+async fn open_ssh_step(
+    via: Option<&Handle<SftpHandler>>,
+    node: &Bookmark,
+    secret: Option<&SecretString>,
+    host_keys: Arc<Mutex<HostKeyStore>>,
+    ssh_config: Arc<client::Config>,
+    connect_timeout: Duration,
+) -> CoreResult<Handle<SftpHandler>> {
+    let node_err = Arc::new(Mutex::new(None));
+    let node_alive = Arc::new(AtomicBool::new(true));
+    let handler = SftpHandler::new(
+        node.host.clone(),
+        node.port,
+        host_keys,
+        Arc::clone(&node_err),
+        node_alive,
+    );
+    let mut handle = if let Some(prev) = via {
+        let forward = prev
+            .channel_open_direct_tcpip(node.host.as_str(), u32::from(node.port), "127.0.0.1", 0)
+            .await
+            .map_err(|err| CoreError::Connection {
+                message: format!(
+                    "ProxyJump forward to {}:{} failed: {err}",
+                    node.host, node.port
+                ),
+            })?;
+        tokio::time::timeout(
+            connect_timeout,
+            client::connect_stream(ssh_config, forward.into_stream(), handler),
         )
         .await
-        .map_err(|err| CoreError::Connection {
-            message: format!(
-                "ProxyJump forward to {}:{} failed: {err}",
-                target.host, target.port
-            ),
-        })?;
-
-    let tgt_err = Arc::new(Mutex::new(None));
-    let tgt_alive = Arc::new(AtomicBool::new(true));
-    let tgt_handler = SftpHandler::new(
-        target.host.clone(),
-        target.port,
-        host_keys,
-        Arc::clone(&tgt_err),
-        tgt_alive,
-    );
-    let mut target_ssh = tokio::time::timeout(
-        connect_timeout,
-        client::connect_stream(ssh_config, forward.into_stream(), tgt_handler),
-    )
-    .await
-    .map_err(|_| CoreError::Timeout {
-        operation: format!("connect target {}:{} via jump", target.host, target.port),
-    })?
+        .map_err(|_| CoreError::Timeout {
+            operation: format!("connect {}:{} via jump", node.host, node.port),
+        })?
+    } else {
+        tokio::time::timeout(
+            connect_timeout,
+            client::connect(ssh_config, (node.host.as_str(), node.port), handler),
+        )
+        .await
+        .map_err(|_| CoreError::Timeout {
+            operation: format!("connect jump host {}:{}", node.host, node.port),
+        })?
+    }
     .map_err(|err| {
-        tgt_err
+        node_err
             .try_lock()
             .ok()
             .and_then(|mut g| g.take())
             .unwrap_or_else(|| CoreError::Connection {
-                message: format!("target connect via jump failed: {err}"),
+                message: format!("SSH connect to {}:{} failed: {err}", node.host, node.port),
             })
     })?;
 
-    authenticate(&mut target_ssh, target, target_secret).await?;
-    Ok(target_ssh)
+    authenticate(&mut handle, node, secret).await?;
+    Ok(handle)
 }

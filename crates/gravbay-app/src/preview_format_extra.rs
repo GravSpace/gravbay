@@ -1,4 +1,4 @@
-//! Extra pure preview formatters: ZIP central directory listing, CSV/TSV table, and unified diff (`N3`, `N8`).
+//! Extra pure preview formatters: ZIP central directory listing and CSV/TSV table (`N3`, `N8`).
 
 use gravbay_core::entry::format_bytes;
 
@@ -6,7 +6,6 @@ const MAX_ZIP_ENTRIES: usize = 500;
 const MAX_TABLE_ROWS: usize = 200;
 const MAX_TABLE_COLS: usize = 16;
 const MAX_CELL_CHARS: usize = 28;
-const MAX_DIFF_LINES: usize = 400;
 
 /// Parse a ZIP archive's End-of-Central-Directory and Central Directory headers (zero new deps).
 pub(crate) fn format_zip_listing(archive_name: &str, bytes: &[u8]) -> Result<String, &'static str> {
@@ -132,56 +131,6 @@ pub(crate) fn format_delimited_table(raw: &str, delimiter: char) -> String {
     out
 }
 
-/// Produce a compact line-by-line unified diff between `left` (local) and `right` (remote).
-pub(crate) fn format_unified_diff(
-    left_label: &str,
-    left: &str,
-    right_label: &str,
-    right: &str,
-) -> String {
-    let a: Vec<&str> = left.lines().collect();
-    let b: Vec<&str> = right.lines().collect();
-    let mut out = format!("--- {left_label}\n+++ {right_label}\n");
-    let max_len = a.len().max(b.len());
-    let mut shown = 0_usize;
-    let mut changes = 0_usize;
-
-    for i in 0..max_len {
-        match (a.get(i), b.get(i)) {
-            (Some(la), Some(rb)) if la == rb => {}
-            (Some(la), Some(rb)) => {
-                changes += 1;
-                if shown < MAX_DIFF_LINES {
-                    out.push_str(&format!("@@ line {} @@\n-{la}\n+{rb}\n", i + 1));
-                    shown += 2;
-                }
-            }
-            (Some(la), None) => {
-                changes += 1;
-                if shown < MAX_DIFF_LINES {
-                    out.push_str(&format!("@@ line {} @@\n-{la}\n", i + 1));
-                    shown += 1;
-                }
-            }
-            (None, Some(rb)) => {
-                changes += 1;
-                if shown < MAX_DIFF_LINES {
-                    out.push_str(&format!("@@ line {} @@\n+{rb}\n", i + 1));
-                    shown += 1;
-                }
-            }
-            (None, None) => {}
-        }
-    }
-
-    if changes == 0 {
-        out.push_str("(files are identical)\n");
-    } else if shown >= MAX_DIFF_LINES {
-        out.push_str(&format!("… diff truncated ({changes} differing lines total)\n"));
-    }
-    out
-}
-
 fn find_eocd(bytes: &[u8]) -> Option<usize> {
     if bytes.len() < 22 {
         return None;
@@ -258,13 +207,6 @@ mod tests {
         assert!(out.contains("Ada, L."));
         assert!(out.contains("─┼─"));
         assert!(out.contains("Bob"));
-    }
-
-    #[test]
-    fn formats_unified_diff_lines() {
-        let diff = format_unified_diff("local.txt", "a\nb\nc\n", "remote.txt", "a\nB\nc\nd\n");
-        assert!(diff.contains("-b\n+B"));
-        assert!(diff.contains("+d"));
     }
 
     #[test]

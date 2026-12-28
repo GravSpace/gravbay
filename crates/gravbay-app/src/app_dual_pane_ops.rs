@@ -24,9 +24,8 @@ impl GravbayApp {
 
     pub(crate) fn ensure_dual_tab_selection(&mut self) {
         let active = self.tabs.active_id();
-        let valid = self
-            .dual_tab_id
-            .is_some_and(|id| id != active && self.tabs.by_id(id).is_some());
+        let prev = self.dual_tab_id;
+        let valid = prev.is_some_and(|id| id != active && self.tabs.by_id(id).is_some());
         if !valid {
             self.dual_tab_id = self
                 .tabs
@@ -35,6 +34,9 @@ impl GravbayApp {
                 .find(|t| t.id != active && t.fs.is_some())
                 .or_else(|| self.tabs.tabs().iter().find(|t| t.id != active))
                 .map(|t| t.id);
+            if self.dual_tab_id != prev {
+                self.dual_pane_limit = 500;
+            }
         }
     }
 
@@ -49,6 +51,7 @@ impl GravbayApp {
         }
         if self.tabs.switch_to(target_id) {
             self.dual_tab_id = Some(prev_active);
+            self.dual_pane_limit = 500;
             self.sync_queue_session();
             cx.notify();
         }
@@ -75,6 +78,7 @@ impl GravbayApp {
             None => others[0],
         };
         self.dual_tab_id = Some(next);
+        self.dual_pane_limit = 500;
         cx.notify();
     }
 
@@ -240,6 +244,7 @@ impl GravbayApp {
             let _ = this.update(cx, |app, cx| {
                 if let (Ok(Ok(entries)), Some(tab)) = (res, app.tabs.by_id_mut(target_id)) {
                     tab.browser.set_folder(path, entries, true);
+                    app.dual_pane_limit = 500;
                     cx.notify();
                 } else {
                     let cur = app.tabs.active().browser.current_path.clone();

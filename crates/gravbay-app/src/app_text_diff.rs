@@ -6,7 +6,7 @@ use gpui_kit::{Context, PathPromptOptions};
 use gravbay_core::{CoreResult, RemoteFs, RemotePath};
 
 use crate::app::GravbayApp;
-use crate::preview_format_extra::format_unified_diff;
+use crate::text_diff::format_unified_diff;
 use crate::state::preview::{content_hash, PreviewContent, PreviewState, MAX_TEXT_PREVIEW_BYTES};
 use crate::state::{ActiveModal, Toast};
 

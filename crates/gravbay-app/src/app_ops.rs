@@ -25,18 +25,20 @@ pub(crate) fn spawn_connect(
     }
     cx.notify();
 
-    let jump_bm = bookmark.jump_bookmark_id.as_deref().and_then(|jid| {
-        app.bookmarks
-            .config
-            .bookmarks
-            .iter()
-            .find(|b| b.id == jid)
-            .cloned()
-    });
+    let jump_chain = match crate::app_pools_connect::resolve_jump_or_toast(app, &bookmark, cx) {
+        Ok(c) => c,
+        Err(_) => {
+            if let Some(tab) = app.tabs.by_id_mut(tab_id) {
+                tab.browser.loading = false;
+                tab.status_text = "ProxyJump error".to_string();
+            }
+            return;
+        }
+    };
     let bm_for_err = bookmark.clone();
     cx.spawn(async move |this, cx| {
         let result = rt
-            .spawn(ops::connect_and_list_with_jump(bookmark, jump_bm, host_keys))
+            .spawn(ops::connect_and_list_with_jump(bookmark, jump_chain, host_keys))
             .await
             .map_err(|err| CoreError::Connection {
                 message: err.to_string(),
@@ -161,14 +163,15 @@ pub(crate) fn spawn_test_connection(
             return;
         }
     }
-    let jump_bm = bookmark.jump_bookmark_id.as_deref().and_then(|jid| {
-        app.bookmarks
-            .config
-            .bookmarks
-            .iter()
-            .find(|b| b.id == jid)
-            .cloned()
-    });
+    let jump_chain = match crate::app_pools_connect::resolve_jump_or_toast(app, &bookmark, cx) {
+        Ok(c) => c,
+        Err(msg) => {
+            if let Some(crate::state::ActiveModal::BookmarkForm(d)) = app.modal.as_mut() {
+                d.test_state = TestConnState::Failed(msg);
+            }
+            return;
+        }
+    };
     let rt = app.runtime.handle().clone();
     let host_keys = Arc::clone(&app.host_keys);
     let tab_id = app.tabs.active_id();
@@ -177,7 +180,7 @@ pub(crate) fn spawn_test_connection(
 
     cx.spawn(async move |this, cx| {
         let result = rt
-            .spawn(ops::test_connection_with_jump(bookmark, jump_bm, host_keys))
+            .spawn(ops::test_connection_with_jump(bookmark, jump_chain, host_keys))
             .await
             .map_err(|err| CoreError::Connection {
                 message: err.to_string(),

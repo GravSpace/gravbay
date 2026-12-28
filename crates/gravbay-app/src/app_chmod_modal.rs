@@ -20,6 +20,9 @@ impl GravbayApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "editing permissions", cx) {
+            return;
+        }
         let Some(fs) = self.tabs.active().fs.clone() else {
             return;
         };
@@ -125,6 +128,9 @@ impl GravbayApp {
     }
 
     pub(crate) fn confirm_chmod(&mut self, cx: &mut Context<Self>) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "editing permissions", cx) {
+            return;
+        }
         let Some(ActiveModal::Chmod(draft)) = self.modal.take() else {
             return;
         };

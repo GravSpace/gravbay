@@ -137,7 +137,7 @@ pub fn render_pool_encryption_card(
     if mode.is_enabled() {
         let mut key_row = div().flex().items_center().gap(px(6.0));
         if let Some(inp) = props.key_input {
-            key_row = key_row.child(div().flex_1().child(Input::new(inp).cleanable(false)));
+            key_row = key_row.child(div().flex_1().child(Input::new(inp).cleanable(false).mask_toggle()));
         }
         key_row = key_row.child(pill(
             p,

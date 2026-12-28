@@ -32,10 +32,12 @@ impl GravbayApp {
         if self.tg_auth.is_some() {
             return;
         }
+        let password = create_input(w, cx, "2FA cloud password", "");
+        password.update(cx, |s, cx| s.set_masked(true, w, cx));
         let inputs = TelegramLoginInputs {
             phone: create_focused_input(w, cx, "+628123456789", ""),
             code: create_input(w, cx, "12345", ""),
-            password: create_input(w, cx, "2FA cloud password", ""),
+            password,
         };
         self.tg_auth = Some(ActiveTelegramAuth {
             inputs,

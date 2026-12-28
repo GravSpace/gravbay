@@ -72,6 +72,9 @@ pub fn compute_batch_renames(names: &[String], opts: &BatchRenameOpts) -> Vec<(S
 impl GravbayApp {
     /// Open the Batch Rename modal for all files currently visible in the active folder.
     pub(crate) fn open_batch_rename_modal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "batch rename", cx) {
+            return;
+        }
         let tab = self.tabs.active();
         if tab.fs.is_none() {
             return;
@@ -135,6 +138,9 @@ impl GravbayApp {
 
     /// Execute the computed batch renames sequentially to avoid server rate limits.
     pub(crate) fn apply_batch_rename(&mut self, cx: &mut Context<Self>) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "batch rename", cx) {
+            return;
+        }
         let Some(draft) = self.sync_batch_rename_opts(cx) else {
             return;
         };

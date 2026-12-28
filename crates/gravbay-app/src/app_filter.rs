@@ -123,6 +123,16 @@ impl GravbayApp {
         let total = tab.browser.entries.len();
         let shown = tab.browser.visible_indices.len();
         let has_query = !tab.browser.filter.is_empty();
+        let jump_parent = tab
+            .browser
+            .selected_entry()
+            .and_then(|e| e.path.parent())
+            .filter(|par| par != &tab.browser.current_path);
+        let on_jump_parent = jump_parent.clone().map(|target| {
+            on_view(cx, move |this, _, cx| {
+                crate::app_ops::spawn_list_dir(this, target.clone(), true, cx);
+            })
+        });
         let on_search_all = on_view(cx, |this, _, cx| this.run_cross_folder_search(cx));
         let on_close = on_view(cx, |this, w, cx| this.close_filter_bar(w, cx));
 
@@ -162,6 +172,27 @@ impl GravbayApp {
                             .on_click(move |_, w, cx| on_search_all(w, cx))
                             .child("All folders"),
                     )
+                })
+                .when(true, |mut el| {
+                    if let Some(cb) = on_jump_parent {
+                        el = el.child(
+                            div()
+                                .id("browser-filter-open-parent")
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(999.0))
+                                .bg(p.bg_pill_active)
+                                .border_1()
+                                .border_color(p.accent)
+                                .text_size(px(11.0))
+                                .text_color(p.accent)
+                                .cursor_pointer()
+                                .hover(move |s| s.opacity(0.88))
+                                .on_click(move |_, w, cx| cb(w, cx))
+                                .child("Open folder"),
+                        );
+                    }
+                    el
                 })
                 .child(
                     div()

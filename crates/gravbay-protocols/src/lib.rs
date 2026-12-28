@@ -86,20 +86,26 @@ pub async fn connect_with_options(
     jump: Option<(&Bookmark, Option<&SecretString>)>,
     encryption_passphrase: Option<&SecretString>,
 ) -> CoreResult<Arc<dyn RemoteFs>> {
+    let chain = jump.into_iter().collect::<Vec<_>>();
+    connect_with_jump_chain(bookmark, secret, host_keys, &chain, encryption_passphrase).await
+}
+
+/// Connect with an ordered multi-hop SSH `ProxyJump` chain (outermost bastion first).
+pub async fn connect_with_jump_chain(
+    bookmark: &Bookmark,
+    secret: Option<&SecretString>,
+    host_keys: Arc<tokio::sync::Mutex<HostKeyStore>>,
+    jump_chain: &[(&Bookmark, Option<&SecretString>)],
+    encryption_passphrase: Option<&SecretString>,
+) -> CoreResult<Arc<dyn RemoteFs>> {
     let base: Arc<dyn RemoteFs> = match bookmark.protocol {
         #[cfg(feature = "sftp")]
         ProtocolKind::Sftp => {
-            let client = if let Some((jump_bm, jump_secret)) = jump {
-                sftp::SftpClient::connect_via_jump(
-                    bookmark,
-                    secret,
-                    jump_bm,
-                    jump_secret,
-                    host_keys,
-                )
-                .await?
-            } else {
+            let client = if jump_chain.is_empty() {
                 sftp::SftpClient::connect(bookmark, secret, host_keys).await?
+            } else {
+                sftp::SftpClient::connect_via_jump_chain(bookmark, secret, jump_chain, host_keys)
+                    .await?
             };
             Arc::new(client)
         }

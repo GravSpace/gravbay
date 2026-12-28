@@ -8,10 +8,10 @@ use gravbay_core::{AuthMethod, Bookmark, ProtocolKind};
 use crate::app::GravbayApp;
 use crate::state::Toast;
 
-/// Format a safe, shell-ready `ssh` command string for a bookmark, optional `ProxyJump` bastion, and remote directory.
+/// Format a safe, shell-ready `ssh` command string for a bookmark, optional `ProxyJump` hop chain (outermost first), and remote directory.
 pub(crate) fn format_ssh_command(
     bm: &Bookmark,
-    jump_bm: Option<&Bookmark>,
+    jump_chain: &[&Bookmark],
     remote_dir: Option<&str>,
 ) -> String {
     let user = if bm.username.trim().is_empty() {
@@ -20,18 +20,23 @@ pub(crate) fn format_ssh_command(
         format!("{}@", bm.username.trim())
     };
     let mut cmd = format!("ssh -p {} {}{}", bm.port, user, bm.host.trim());
-    if let Some(jb) = jump_bm {
-        let juser = if jb.username.trim().is_empty() {
-            String::new()
-        } else {
-            format!("{}@", jb.username.trim())
-        };
-        let target = if jb.port == 22 {
-            format!("{juser}{}", jb.host.trim())
-        } else {
-            format!("{juser}{}:{}", jb.host.trim(), jb.port)
-        };
-        cmd.push_str(&format!(" -J {}", shell_quote(&target)));
+    if !jump_chain.is_empty() {
+        let hops: Vec<String> = jump_chain
+            .iter()
+            .map(|jb| {
+                let juser = if jb.username.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("{}@", jb.username.trim())
+                };
+                if jb.port == 22 {
+                    format!("{juser}{}", jb.host.trim())
+                } else {
+                    format!("{juser}{}:{}", jb.host.trim(), jb.port)
+                }
+            })
+            .collect();
+        cmd.push_str(&format!(" -J {}", shell_quote(&hops.join(","))));
     }
     if let AuthMethod::SshKey { key_path } = &bm.auth {
         let kp = key_path.display().to_string();
@@ -90,15 +95,19 @@ impl GravbayApp {
             cx.notify();
             return;
         }
-        let jump_bm = bm.jump_bookmark_id.as_deref().and_then(|jid| {
-            self.bookmarks
-                .config
-                .bookmarks
-                .iter()
-                .find(|b| b.id == jid)
-        });
+        let jump_chain = match crate::app_pools_connect::resolve_jump_chain(
+            bm,
+            &self.bookmarks.config.bookmarks,
+        ) {
+            Ok(c) => c,
+            Err(err) => {
+                self.show_toast(Toast::error(err.to_string()));
+                cx.notify();
+                return;
+            }
+        };
         let dir = tab.browser.current_path.as_str();
-        let cmd = format_ssh_command(bm, jump_bm, Some(dir));
+        let cmd = format_ssh_command(bm, &jump_chain, Some(dir));
         match launch_system_terminal(&cmd) {
             Ok(()) => self.show_toast(Toast::success(format!("Opened SSH terminal for {}", bm.name))),
             Err(err) => self.show_toast(Toast::error(format!("Could not launch terminal: {err}"))),
@@ -150,7 +159,7 @@ mod tests {
             },
         );
         bm.port = 2222;
-        let cmd = format_ssh_command(&bm, None, Some("/var/www"));
+        let cmd = format_ssh_command(&bm, &[], Some("/var/www"));
         assert!(cmd.starts_with("ssh -p 2222 deploy@example.com"));
         assert!(cmd.contains("-i '/tmp/id_ed25519'"));
         assert!(cmd.contains("/var/www"));
@@ -175,7 +184,16 @@ mod tests {
             AuthMethod::Password,
         );
         jump.port = 2202;
-        let cmd = format_ssh_command(&bm, Some(&jump), None);
-        assert!(cmd.contains("-J 'ops@bastion.example.com:2202'"));
+        let mut mid = Bookmark::new(
+            "mid",
+            "Hop1",
+            ProtocolKind::Sftp,
+            "10.0.0.2",
+            "relay",
+            AuthMethod::Password,
+        );
+        mid.port = 22;
+        let cmd = format_ssh_command(&bm, &[&jump, &mid], None);
+        assert!(cmd.contains("-J 'ops@bastion.example.com:2202,relay@10.0.0.2'"));
     }
 }

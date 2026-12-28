@@ -180,6 +180,7 @@ impl GravbayApp {
             tab.fs.as_deref(),
             tab.bookmark.as_ref().is_some_and(|b| b.read_only),
         );
+        let cur_path = tab.browser.current_path.clone();
         if tab.fs.is_some() && tab.view_mode == BrowserViewMode::Tree {
             let rows = tab.tree.flatten_visible_cached(
                 &tab.browser.entries,
@@ -210,7 +211,15 @@ impl GravbayApp {
                         }
                     }),
                     on_context_menu: Box::new(move |menu, entry| {
-                        build_entry_menu(p, menu, entry, perm_mode, caps, weak.clone())
+                        build_entry_menu(
+                            p,
+                            menu,
+                            entry,
+                            cur_path.clone(),
+                            perm_mode,
+                            caps,
+                            weak.clone(),
+                        )
                     }),
                 },
             )
@@ -250,7 +259,15 @@ impl GravbayApp {
                 }
             }),
             move |menu, _idx, entry| {
-                build_entry_menu(p, menu, entry, perm_mode, caps, weak.clone())
+                build_entry_menu(
+                    p,
+                    menu,
+                    entry,
+                    cur_path.clone(),
+                    perm_mode,
+                    caps,
+                    weak.clone(),
+                )
             },
         )
         .into_any_element()

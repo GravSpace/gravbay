@@ -23,7 +23,18 @@ impl GravbayApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.prompt_input = Some(create_focused_input(w, cx, placeholder, initial));
+        let is_secret = matches!(
+            modal,
+            ActiveModal::TextPrompt {
+                kind: TextPromptKind::ExportGbePassphrase
+                    | TextPromptKind::ImportGbePassphrase { .. }
+            }
+        );
+        let input = create_focused_input(w, cx, placeholder, initial);
+        if is_secret {
+            input.update(cx, |s, cx| s.set_masked(true, w, cx));
+        }
+        self.prompt_input = Some(input);
         self.modal = Some(modal);
         cx.notify();
     }
@@ -224,6 +235,9 @@ impl GravbayApp {
                     crate::components::folder_sync_modal::FolderSyncCallbacks {
                         on_toggle_ignore: on_view(cx, |this, _, cx| this.toggle_sync_ignore(cx)),
                         on_toggle_mirror: on_view(cx, |this, _, cx| this.toggle_sync_mirror(cx)),
+                        on_toggle_recursive: on_view(cx, |this, _, cx| {
+                            this.toggle_sync_recursive(cx)
+                        }),
                         on_toggle_item: on_view_arg(cx, |this, idx, _, cx| {
                             this.toggle_sync_item(idx, cx);
                         }),

@@ -8,9 +8,8 @@ use gpui_kit::Context;
 use gravbay_core::{RemoteEntry, RemotePath};
 
 use crate::app::GravbayApp;
+use crate::folder_sync_walk::{ensure_remote_parent, join_relative, walk_relative_files, DEFAULT_EXCLUDES};
 use crate::state::{ActiveModal, Toast};
-
-const DEFAULT_EXCLUDES: &[&str] = &[".git", "node_modules", "target", ".DS_Store", "__pycache__"];
 
 /// Action proposed by comparing a source directory listing to a destination listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +50,36 @@ pub struct FolderSyncDraft {
     pub target_dir: RemotePath,
     pub source_entries: Vec<RemoteEntry>,
     pub target_entries: Vec<RemoteEntry>,
+    pub recursive_source: Option<Vec<RemoteEntry>>,
+    pub recursive_target: Option<Vec<RemoteEntry>>,
     pub ignore_defaults: bool,
     pub mirror_delete: bool,
+    pub recursive: bool,
+    pub scanning: bool,
+    pub truncated: bool,
     pub items: Vec<SyncDiffItem>,
     pub running: bool,
     pub cancel_flag: Arc<AtomicBool>,
+}
+
+impl FolderSyncDraft {
+    fn active_entries(&self) -> (&[RemoteEntry], &[RemoteEntry]) {
+        if self.recursive {
+            if let (Some(s), Some(t)) = (
+                self.recursive_source.as_deref(),
+                self.recursive_target.as_deref(),
+            ) {
+                return (s, t);
+            }
+        }
+        (&self.source_entries, &self.target_entries)
+    }
+
+    fn recompute(&mut self) {
+        let (src, dst) = self.active_entries();
+        self.items =
+            compute_folder_sync_diff_opts(src, dst, self.ignore_defaults, self.mirror_delete);
+    }
 }
 
 /// Pure comparison of files between `source` and `dest` directories with exclude & mirror flags.
@@ -66,7 +90,7 @@ pub fn compute_folder_sync_diff_opts(
     mirror_delete: bool,
 ) -> Vec<SyncDiffItem> {
     let is_excluded = |name: &str| {
-        ignore_defaults && DEFAULT_EXCLUDES.contains(&name)
+        ignore_defaults && name.split('/').any(|seg| DEFAULT_EXCLUDES.contains(&seg))
     };
     let dest_map: HashMap<&str, &RemoteEntry> = dest
         .iter()
@@ -131,6 +155,9 @@ impl GravbayApp {
             cx.notify();
             return;
         };
+        if !self.guard_tab_writable(target_id, "folder sync", cx) {
+            return;
+        }
         let active = self.tabs.active();
         if active.fs.is_none() {
             return;
@@ -159,8 +186,13 @@ impl GravbayApp {
             target_dir: target.browser.current_path.clone(),
             source_entries: source_entries.as_ref().clone(),
             target_entries: target_entries.as_ref().clone(),
+            recursive_source: None,
+            recursive_target: None,
             ignore_defaults: true,
             mirror_delete: false,
+            recursive: false,
+            scanning: false,
+            truncated: false,
             items,
             running: false,
             cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -169,14 +201,24 @@ impl GravbayApp {
     }
 
     pub(crate) fn toggle_sync_ignore(&mut self, cx: &mut Context<Self>) {
-        if let Some(ActiveModal::FolderSync(d)) = self.modal.as_mut() {
-            d.ignore_defaults = !d.ignore_defaults;
-            d.items = compute_folder_sync_diff_opts(
-                &d.source_entries,
-                &d.target_entries,
-                d.ignore_defaults,
-                d.mirror_delete,
-            );
+        let needs_rescan = match self.modal.as_mut() {
+            Some(ActiveModal::FolderSync(d)) if !d.running && !d.scanning => {
+                let was_ignoring = d.ignore_defaults;
+                d.ignore_defaults = !d.ignore_defaults;
+                let rescan = d.recursive && was_ignoring && !d.ignore_defaults;
+                if rescan {
+                    d.recursive_source = None;
+                    d.recursive_target = None;
+                } else {
+                    d.recompute();
+                }
+                rescan
+            }
+            _ => return,
+        };
+        if needs_rescan {
+            self.start_recursive_scan(true, cx);
+        } else {
             cx.notify();
         }
     }
@@ -184,14 +226,87 @@ impl GravbayApp {
     pub(crate) fn toggle_sync_mirror(&mut self, cx: &mut Context<Self>) {
         if let Some(ActiveModal::FolderSync(d)) = self.modal.as_mut() {
             d.mirror_delete = !d.mirror_delete;
-            d.items = compute_folder_sync_diff_opts(
-                &d.source_entries,
-                &d.target_entries,
-                d.ignore_defaults,
-                d.mirror_delete,
-            );
+            d.recompute();
             cx.notify();
         }
+    }
+
+    pub(crate) fn toggle_sync_recursive(&mut self, cx: &mut Context<Self>) {
+        let Some(ActiveModal::FolderSync(d)) = self.modal.as_mut() else {
+            return;
+        };
+        if d.running || d.scanning {
+            return;
+        }
+        d.recursive = !d.recursive;
+        if !d.recursive {
+            d.truncated = false;
+            d.recompute();
+            cx.notify();
+            return;
+        }
+        if d.recursive_source.is_some() && d.recursive_target.is_some() {
+            d.recompute();
+            cx.notify();
+            return;
+        }
+        self.start_recursive_scan(false, cx);
+    }
+
+    fn start_recursive_scan(&mut self, revert_ignore_on_err: bool, cx: &mut Context<Self>) {
+        let Some(ActiveModal::FolderSync(d)) = self.modal.as_ref() else {
+            return;
+        };
+        let Some(src_fs) = self.tabs.active().fs.clone() else {
+            return;
+        };
+        let Some(dst_fs) = self.tabs.by_id(d.target_tab_id).and_then(|t| t.fs.clone()) else {
+            return;
+        };
+        let (src_dir, dst_dir, ignore) =
+            (d.source_dir.clone(), d.target_dir.clone(), d.ignore_defaults);
+        if let Some(ActiveModal::FolderSync(d)) = self.modal.as_mut() {
+            d.scanning = true;
+        }
+        let rt = self.runtime.handle().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move {
+                    let (s_res, t_res) = tokio::join!(
+                        walk_relative_files(src_fs, src_dir, ignore),
+                        walk_relative_files(dst_fs, dst_dir, ignore),
+                    );
+                    Ok::<_, gravbay_core::CoreError>((s_res?, t_res?))
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if let Some(ActiveModal::FolderSync(d)) = app.modal.as_mut() {
+                    d.scanning = false;
+                    let err_msg = match res {
+                        Ok(Ok(((s_files, s_trunc), (t_files, t_trunc)))) => {
+                            d.recursive_source = Some(s_files);
+                            d.recursive_target = Some(t_files);
+                            d.truncated = s_trunc || t_trunc;
+                            d.recompute();
+                            None
+                        }
+                        Ok(Err(err)) => Some(err.to_string()),
+                        Err(err) => Some(err.to_string()),
+                    };
+                    if let Some(err) = err_msg {
+                        if revert_ignore_on_err {
+                            d.ignore_defaults = true;
+                        } else {
+                            d.recursive = false;
+                        }
+                        app.show_toast(Toast::error(format!("Subfolder scan failed: {err}")));
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn toggle_sync_item(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -221,7 +336,10 @@ impl GravbayApp {
         let Some(ActiveModal::FolderSync(draft)) = self.modal.clone() else {
             return;
         };
-        if draft.running {
+        if draft.running || draft.scanning {
+            return;
+        }
+        if !self.guard_tab_writable(draft.target_tab_id, "folder sync", cx) {
             return;
         }
         let to_sync: Vec<(String, SyncOp)> = draft
@@ -258,47 +376,67 @@ impl GravbayApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let (ok_count, err_count, cancelled) = rt
+            let (ok_count, err_count, last_err, cancelled) = rt
                 .spawn(async move {
                     let mut ok = 0_usize;
                     let mut err = 0_usize;
+                    let mut last_err: Option<String> = None;
                     let mut cancelled = false;
+                    let mut created_dirs = HashSet::new();
                     for (name, op) in to_sync {
                         if cancel_flag.load(Ordering::Acquire) {
                             cancelled = true;
                             break;
                         }
-                        let (Ok(src), Ok(dst)) = (src_dir.join(&name), dst_dir.join(&name)) else {
+                        let (Ok(src), Ok(dst)) =
+                            (join_relative(&src_dir, &name), join_relative(&dst_dir, &name))
+                        else {
                             err += 1;
                             continue;
                         };
                         let res = if op == SyncOp::Delete {
                             dst_fs.remove(&dst, false).await.map(|()| 0)
                         } else {
-                            crate::remote_edit::stream_copy(
-                                src_fs.as_ref(),
-                                &src,
+                            match ensure_remote_parent(
                                 dst_fs.as_ref(),
-                                &dst,
+                                &dst_dir,
+                                &name,
+                                &mut created_dirs,
                             )
                             .await
+                            {
+                                Ok(()) => {
+                                    crate::remote_edit::stream_copy(
+                                        src_fs.as_ref(),
+                                        &src,
+                                        dst_fs.as_ref(),
+                                        &dst,
+                                    )
+                                    .await
+                                }
+                                Err(e) => Err(e),
+                            }
                         };
-                        if res.is_ok() {
-                            ok += 1;
-                        } else {
-                            err += 1;
+                        match res {
+                            Ok(_) => ok += 1,
+                            Err(e) => {
+                                last_err = Some(e.to_string());
+                                err += 1;
+                            }
                         }
                     }
-                    (ok, err, cancelled)
+                    (ok, err, last_err, cancelled)
                 })
                 .await
-                .unwrap_or((0, 1, false));
+                .unwrap_or((0, 1, None, false));
             let _ = this.update(cx, |app, cx| {
                 app.modal = None;
                 let msg = if cancelled {
                     format!("Sync cancelled after {ok_count} file(s)")
                 } else if err_count == 0 {
                     format!("Synced {ok_count} file(s)")
+                } else if let Some(detail) = last_err {
+                    format!("Synced {ok_count} file(s), {err_count} failed ({detail})")
                 } else {
                     format!("Synced {ok_count} file(s), {err_count} failed")
                 };

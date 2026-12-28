@@ -83,12 +83,14 @@ impl GravbayApp {
             SettingsModalCallbacks {
                 on_select_tab: on_view_arg(cx, |this, next, w, cx| {
                     if next == SettingsTab::Security && this.pool_key_input.is_none() {
-                        this.pool_key_input = Some(crate::app_ops::create_input(
+                        let inp = crate::app_ops::create_input(
                             w,
                             cx,
                             "Enter shared Pool Group passphrase",
                             "",
-                        ));
+                        );
+                        inp.update(cx, |s, cx| s.set_masked(true, w, cx));
+                        this.pool_key_input = Some(inp);
                     }
                     this.modal = Some(ActiveModal::Settings { tab: next });
                     cx.notify();

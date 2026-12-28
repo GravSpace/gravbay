@@ -35,6 +35,19 @@ impl GravbayApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let password = create_input(w, cx, "Stored in OS keychain", "");
+        password.update(cx, |s, cx| s.set_masked(true, w, cx));
+        let enc_passphrase = create_input(
+            w,
+            cx,
+            if draft.id.is_some() && draft.encrypt_files {
+                "Leave blank to keep saved passphrase"
+            } else {
+                "Enter encryption passphrase"
+            },
+            "",
+        );
+        enc_passphrase.update(cx, |s, cx| s.set_masked(true, w, cx));
         self.bm_inputs = Some(BookmarkFormInputs {
             name: create_input(w, cx, "Production server", &draft.name),
             group: create_input(w, cx, "Servers", &draft.group),
@@ -42,23 +55,14 @@ impl GravbayApp {
             port: create_input(w, cx, "22", &draft.port),
             username: create_input(w, cx, username_placeholder(draft.protocol), &draft.username),
             key_path: create_input(w, cx, "~/.ssh/id_ed25519", &draft.key_path),
-            password: create_input(w, cx, "Stored in OS keychain", ""),
+            password,
             bucket: create_input(w, cx, "Leave blank for all buckets", &draft.bucket),
             region: create_input(w, cx, "us-east-1", &draft.region),
             endpoint: create_input(w, cx, "http://127.0.0.1:9000", &draft.endpoint),
             base_path: create_input(w, cx, base_path_placeholder(draft.protocol), &draft.base_path),
             api_id: create_input(w, cx, "1234567", &draft.api_id),
             chat_id: create_input(w, cx, "Auto (Gravbay Drive)", &draft.chat_id),
-            enc_passphrase: create_input(
-                w,
-                cx,
-                if draft.id.is_some() && draft.encrypt_files {
-                    "Leave blank to keep saved passphrase"
-                } else {
-                    "Enter encryption passphrase"
-                },
-                "",
-            ),
+            enc_passphrase,
         });
         self.modal = Some(ActiveModal::BookmarkForm(draft));
         cx.notify();

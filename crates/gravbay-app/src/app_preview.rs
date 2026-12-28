@@ -298,7 +298,13 @@ impl GravbayApp {
                     cx.notify();
                     return;
                 }
-                let editable = (bytes.len() as u64) <= MAX_TEXT_EDIT_BYTES;
+                let is_read_only = self
+                    .tabs
+                    .active()
+                    .bookmark
+                    .as_ref()
+                    .is_some_and(|b| b.read_only);
+                let editable = (bytes.len() as u64) <= MAX_TEXT_EDIT_BYTES && !is_read_only;
                 let text = match String::from_utf8(bytes) {
                     Ok(s) => s,
                     Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
@@ -362,6 +368,9 @@ impl GravbayApp {
 
     /// Save edited text from the in-app editor back to the remote server.
     pub(crate) fn save_active_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.guard_tab_writable(self.tabs.active_id(), "saving edits", cx) {
+            return;
+        }
         let (Some(fs), Some(editor)) = (self.tabs.active().fs.clone(), self.preview_editor.clone())
         else {
             return;

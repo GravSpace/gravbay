@@ -192,7 +192,7 @@ mod tests {
             },
         );
         bm.port = 2222;
-        let cmd = format_ssh_command(&bm, &[], Some("/var/www"));
+        let cmd = format_ssh_command_for_os(&bm, &[], Some("/var/www"), false);
         assert!(cmd.starts_with("ssh -p 2222 deploy@example.com"));
         assert!(cmd.contains("-i '/tmp/id_ed25519'"));
         assert!(cmd.contains("/var/www"));
@@ -226,7 +226,7 @@ mod tests {
             AuthMethod::Password,
         );
         mid.port = 22;
-        let cmd = format_ssh_command(&bm, &[&jump, &mid], None);
+        let cmd = format_ssh_command_for_os(&bm, &[&jump, &mid], None, false);
         assert!(cmd.contains("-J 'ops@bastion.example.com:2202,relay@10.0.0.2'"));
     }
 

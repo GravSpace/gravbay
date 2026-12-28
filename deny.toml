@@ -6,6 +6,7 @@ yanked = "deny"
 unmaintained = "workspace"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is used workspace-wide; migration to jiff/time tracked separately" },
+    { id = "RUSTSEC-2026-0724", reason = "zbus 6.x is updated to >=6.9.0; zbus 5.x is pinned by Linux transitive crates (accesskit_unix, ashpd 0.13, atspi, secret-service, keyring) with no patched 5.x release" },
 ]
 
 [licenses]

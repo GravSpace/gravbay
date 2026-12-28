@@ -77,6 +77,8 @@ impl GravbayApp {
             chat_id: create_input(w, cx, "Auto (Gravbay Drive)", &draft.chat_id),
             enc_passphrase,
         });
+        self.bm_advanced_open =
+            crate::components::bookmark_advanced::has_active_advanced(&draft);
         self.modal = Some(ActiveModal::BookmarkForm(draft));
         cx.notify();
     }
@@ -236,6 +238,7 @@ impl GravbayApp {
                 draft,
                 inputs,
                 &ssh_jump_options,
+                self.bm_advanced_open,
                 self.bookmarks.config.reduce_motion,
                 BookmarkModalCallbacks {
                     on_protocol: on_view_arg(cx, |this, kind: ProtocolKind, w, cx| {
@@ -377,6 +380,10 @@ impl GravbayApp {
                             d.test_state = TestConnState::Idle;
                             cx.notify();
                         }
+                    }),
+                    on_toggle_advanced: on_view(cx, |this, _, cx| {
+                        this.bm_advanced_open = !this.bm_advanced_open;
+                        cx.notify();
                     }),
                     on_env_tag: on_view_arg(cx, |this, tag: Option<String>, _, cx| {
                         if let Some(ActiveModal::BookmarkForm(d)) = this.modal.as_mut() {

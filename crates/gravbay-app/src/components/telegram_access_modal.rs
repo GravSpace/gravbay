@@ -1,10 +1,7 @@
 //! Material You Manage Access dialog for Telegram Drive channels and supergroups.
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::{
-    div, px, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled,
-};
+use gpui_kit::{div, px, Entity, IntoElement, ParentElement, SharedString, Styled};
 use gravbay_core::MemberRole;
 
 use crate::components::modal_ui::{dialog_btn, modal_shell_svg_tinted, ModalHeader};
@@ -51,13 +48,7 @@ pub fn render_telegram_access_modal(
         .map(|s| SharedString::from(format!("{} · {}", draft.bookmark_name, s.summary.target_kind)))
         .unwrap_or_else(|| SharedString::from(draft.bookmark_name.clone()));
 
-    let mut body = div()
-        .id("tg-access-body-scroll")
-        .max_h(px(540.0))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(px(14.0));
+    let mut body = div().flex().flex_col().gap(px(14.0));
 
     if let Some(err) = &draft.error {
         body = body.child(

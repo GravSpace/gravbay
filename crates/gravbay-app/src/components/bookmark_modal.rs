@@ -53,6 +53,7 @@ pub struct BookmarkModalCallbacks {
     pub on_toggle_encrypt: UiCallback,
     pub on_toggle_encrypt_generic: UiCallback,
     pub on_toggle_topics: UiCallback,
+    pub on_toggle_advanced: UiCallback,
     pub on_env_tag: ArgCallback<Option<String>>,
     pub on_toggle_read_only: UiCallback,
     pub on_jump_bookmark: ArgCallback<Option<String>>,
@@ -71,13 +72,14 @@ pub fn render_bookmark_modal(
     draft: &BookmarkDraft,
     inputs: &BookmarkFormInputs,
     ssh_jump_options: &[(String, String)],
+    advanced_open: bool,
     reduce_motion: bool,
     cb: BookmarkModalCallbacks,
 ) -> impl IntoElement {
     let mut form = div()
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(10.0))
         .child(render_protocol_selector(p, draft.protocol, cb.on_protocol))
         .child(
             div()
@@ -259,9 +261,11 @@ pub fn render_bookmark_modal(
         crate::components::bookmark_advanced::render_bookmark_advanced(
             p,
             draft,
+            advanced_open,
             &inputs.enc_passphrase,
             ssh_jump_options,
             crate::components::bookmark_advanced::BookmarkAdvancedCallbacks {
+                on_toggle_open: cb.on_toggle_advanced,
                 on_env_tag: cb.on_env_tag,
                 on_toggle_read_only: cb.on_toggle_read_only,
                 on_jump_bookmark: cb.on_jump_bookmark,
@@ -289,10 +293,12 @@ pub fn render_bookmark_modal(
         subtitle: Some(SharedString::from(subtitle)),
         glyph: Some(protocol_icon(draft.protocol)),
         icon_color: Some(p.text_primary),
-        width: 500.0,
+        width: 520.0,
         reduce_motion,
         anim_id: "bookmark",
     };
+    let on_cancel = std::rc::Rc::new(cb.on_cancel);
+    let on_cancel_header = on_cancel.clone();
     let footer = div()
         .flex()
         .items_center()
@@ -310,14 +316,16 @@ pub fn render_bookmark_modal(
                     "Cancel",
                     false,
                     false,
-                    cb.on_cancel,
+                    Box::new(move |w, cx| on_cancel(w, cx)),
                 ))
                 .child(dialog_btn(p, "bm-save", "Save", true, false, cb.on_save)),
         );
+    let close_cb: UiCallback = Box::new(move |w, cx| on_cancel_header(w, cx));
     if draft.protocol == ProtocolKind::Telegram {
-        modal_shell_svg(p, header, TELEGRAM_ICON_PATH, None, form, footer).into_any_element()
+        modal_shell_svg(p, header, TELEGRAM_ICON_PATH, Some(close_cb), form, footer)
+            .into_any_element()
     } else {
-        modal_shell(p, header, None, form, footer).into_any_element()
+        modal_shell(p, header, Some(close_cb), form, footer).into_any_element()
     }
 }
 

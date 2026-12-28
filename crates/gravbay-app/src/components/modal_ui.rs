@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::{
     div, px, rgba, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled,
@@ -151,22 +152,52 @@ fn modal_shell_inner(
         head_row = head_row.child(btn);
     }
 
+    let body_scroll = div()
+        .id(SharedString::from(format!("modal-body-{}", header.anim_id)))
+        .size_full()
+        .px(px(20.0))
+        .py(px(2.0))
+        .overflow_y_scrollbar()
+        .child(body);
+
     let card = div()
         .w(px(header.width))
-        .max_w(px(640.0))
-        .p(px(20.0))
+        .max_w_full()
+        .max_h_full()
+        .py(px(18.0))
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap(px(14.0))
         .rounded(px(24.0))
         .bg(p.bg_surface)
         .border_1()
         .border_color(p.border)
-        .child(head_row)
-        .child(div().h(px(1.0)).w_full().bg(p.border_subtle))
-        .child(body)
-        .child(div().h(px(1.0)).w_full().bg(p.border_subtle))
-        .child(footer);
+        .overflow_hidden()
+        .child(head_row.flex_shrink_0().px(px(20.0)))
+        .child(
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .px(px(20.0))
+                .child(div().h(px(1.0)).w_full().bg(p.border_subtle)),
+        )
+        .child(
+            div()
+                .flex_shrink(1.0)
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_hidden()
+                .my(px(-2.0))
+                .child(body_scroll),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .px(px(20.0))
+                .child(div().h(px(1.0)).w_full().bg(p.border_subtle)),
+        )
+        .child(div().flex_shrink_0().px(px(20.0)).child(footer));
 
     let animated_card = animate_fade_slide(
         card,
@@ -179,6 +210,8 @@ fn modal_shell_inner(
     let backdrop = div()
         .absolute()
         .inset_0()
+        .p(px(24.0))
+        .overflow_hidden()
         .occlude()
         .flex()
         .items_center()

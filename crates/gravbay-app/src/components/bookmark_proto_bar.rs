@@ -173,15 +173,15 @@ impl ProviderPreset {
     }
 }
 
-const SERVER_PROTOCOLS: [ProtocolKind; 5] = [
+const PRIMARY_PROTOCOLS: [ProtocolKind; 4] = [
     ProtocolKind::Sftp,
     ProtocolKind::Ftp,
     ProtocolKind::Ftps,
     ProtocolKind::WebDav,
-    ProtocolKind::S3,
 ];
 
-const OTHER_PROTOCOLS: [ProtocolKind; 3] = [
+const SECONDARY_PROTOCOLS: [ProtocolKind; 4] = [
+    ProtocolKind::S3,
     ProtocolKind::Telegram,
     ProtocolKind::GoogleDrive,
     ProtocolKind::Local,
@@ -229,12 +229,12 @@ fn proto_btn_id(kind: ProtocolKind) -> &'static str {
 fn proto_label(kind: ProtocolKind) -> &'static str {
     match kind {
         ProtocolKind::GoogleDrive => "Google Drive",
-        ProtocolKind::Local => "Local Folder",
+        ProtocolKind::Local => "Local",
         other => other.display_name(),
     }
 }
 
-/// Render the two-row grouped protocol selector (`Servers` + `Cloud & Local`).
+/// Render the balanced 4 × 2 protocol selector.
 pub fn render_protocol_selector(
     p: Palette,
     active: ProtocolKind,
@@ -242,7 +242,7 @@ pub fn render_protocol_selector(
 ) -> impl IntoElement {
     let cb = Rc::new(on_protocol);
     let mut row1 = div().w_full().flex().items_center().gap(px(2.0));
-    for kind in SERVER_PROTOCOLS {
+    for kind in PRIMARY_PROTOCOLS {
         let cb_c = cb.clone();
         row1 = row1.child(segmented_item(
             p,
@@ -253,7 +253,7 @@ pub fn render_protocol_selector(
         ));
     }
     let mut row2 = div().w_full().flex().items_center().gap(px(2.0));
-    for kind in OTHER_PROTOCOLS {
+    for kind in SECONDARY_PROTOCOLS {
         let cb_c = cb.clone();
         row2 = row2.child(segmented_item(
             p,
